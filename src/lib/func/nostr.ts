@@ -32,7 +32,7 @@ import {
   createUniq,
 } from "rx-nostr";
 import { writable, derived, get, type Readable } from "svelte/store";
-import { type Observable, type OperatorFunction } from "rxjs";
+import { type Observable, type OperatorFunction, tap } from "rxjs";
 import * as Nostr from "nostr-typedef";
 import {
   bookmark,
@@ -572,6 +572,14 @@ export function getRelayById(id: string): string {
   return list.find((r) => !authList.includes(r)) ?? list[0];
 }
 
+/**
+ * usePromiseReq の終了理由。
+ * - complete: リレーからの応答が正常に完了した（EOSE）
+ * - timeout: 時間切れ（通信不調などで最後まで受け取れていない可能性がある）
+ * - error: 通信エラー
+ */
+export type PromiseReqStatus = "complete" | "timeout" | "error";
+
 export function usePromiseReq(
   {
     filters,
@@ -582,6 +590,7 @@ export function usePromiseReq(
   timeout: number | undefined = 4000,
   onData?: (data: EventPacket[]) => void, // 処理途中のデータを受け取るコールバック
   sift?: number,
+  onStatus?: (status: PromiseReqStatus) => void, // 正常完了か時間切れかを通知
 ): Promise<EventPacket[]> {
   const _rxNostr = get(app).rxNostr;
   if (Object.entries(_rxNostr.getDefaultRelays()).length <= 0) {
@@ -596,6 +605,9 @@ export function usePromiseReq(
     ? [...initData]
     : [initData];
 
+  // completeOnTimeout より前で「リレーからの応答が自然に完了したか」を記録する。
+  // completeOnTimeout が発火した場合は timeout 扱いにする。
+  let completedNaturally = false;
   const obs: Observable<EventPacket[] | EventPacket> = _rxNostr
     .use(_req, { relays: relays })
     .pipe(
@@ -603,14 +615,27 @@ export function usePromiseReq(
       bookmark(),
 
       operator,
+      tap({
+        complete: () => {
+          completedNaturally = true;
+        },
+      }),
       completeOnTimeout(timeout),
     );
 
   const throttledOnData = onData ? throttle(onData, 200) : undefined;
 
   return new Promise<EventPacket[]>((resolve, reject) => {
+    let statusNotified = false;
+    const notifyStatus = (status: PromiseReqStatus) => {
+      if (statusNotified) return;
+      statusNotified = true;
+      onStatus?.(status);
+    };
+
     const timeoutId = setTimeout(() => {
       subscription.unsubscribe();
+      notifyStatus("timeout");
       resolve(accumulatedData.slice(0, sift === 0 ? undefined : sift));
     }, timeout + 10000);
 
@@ -633,6 +658,7 @@ export function usePromiseReq(
       },
       complete: () => {
         clearTimeout(timeoutId);
+        notifyStatus(completedNaturally ? "complete" : "timeout");
         resolve(accumulatedData.slice(0, sift === 0 ? undefined : sift));
       },
       error: (e) => {
@@ -640,6 +666,7 @@ export function usePromiseReq(
         console.log(e);
         console.error("[rx-nostr]", e);
         clearTimeout(timeoutId);
+        notifyStatus("error");
         resolve(accumulatedData.slice(0, sift === 0 ? undefined : sift));
       },
     });

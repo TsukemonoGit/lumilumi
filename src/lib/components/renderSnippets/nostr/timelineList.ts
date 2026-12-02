@@ -1,6 +1,9 @@
 // timelineList.ts
 
-import { usePromiseReq } from "#lib/func/nostr.ts";
+import {
+  usePromiseReq,
+  type PromiseReqStatus,
+} from "#lib/func/nostr.ts";
 import {
   displayEvents,
   relayConnectionState,
@@ -41,7 +44,8 @@ export async function loadOlderEvents(
   operator: OperatorFunction<EventPacket, EventPacket[]>,
   relays?: string[],
   onData?: (data: EventPacket[]) => void, // 処理途中のデータを受け取るコールバック
-  timeout?: number
+  timeout?: number,
+  onStatus?: (status: PromiseReqStatus) => void
 ): Promise<EventPacket[]> {
   // Check if display events exist
   if (!displayEvents.get() || displayEvents.get().length < 0) {
@@ -50,10 +54,14 @@ export async function loadOlderEvents(
   }
 
   // Prepare filters with limit and timestamp boundaries
+  // 元のフィルタに until がある場合（until検索など）は、そこより新しい方向へ
+  // 取りに行かないように clamp する。呼び出し側の until が now() などに
+  // なっていても、検索条件の上限を壊さないための保険。
   const newFilters = filters.map((filter) => ({
     ...filter,
     limit: sift + 4,
-    until: until,
+    until:
+      filter.until !== undefined ? Math.min(until, filter.until) : until,
     //since: undefined,
   }));
 
@@ -68,7 +76,8 @@ export async function loadOlderEvents(
     relays,
     timeout,
     onData,
-    sift
+    sift,
+    onStatus
   );
   // Filter events by timestamp
   const filteredOlderEvents = olderEvents.filter(
