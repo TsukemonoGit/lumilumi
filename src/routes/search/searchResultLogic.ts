@@ -1,6 +1,7 @@
 import type Nostr from "nostr-typedef";
 import type { EventPacket } from "rx-nostr";
 
+import type { PromiseReqStatus } from "#lib/func/nostr.ts";
 import { sortEventPackets } from "#lib/func/util.ts";
 
 /**
@@ -115,4 +116,34 @@ export function sliceVisibleEvents<T>(
   amount: number,
 ): T[] {
   return events.slice(viewIndex, viewIndex + amount);
+}
+
+/**
+ * 取得結果が「これ以上古い投稿はない」と判断できるか。
+ *
+ * 時間切れや通信エラーでも usePromiseReq は途中までのデータを返すため、
+ * 件数だけでは終端と判断できない。正常完了（EOSE）したときだけ終端扱いにする。
+ */
+export function isEndOfOlderEvents(
+  status: PromiseReqStatus | undefined,
+  returnedCount: number,
+  fetchAmount: number,
+): boolean {
+  return status === "complete" && returnedCount < fetchAmount;
+}
+
+/**
+ * Load more ボタンを押せるか。
+ *
+ * 追加取得が終端に達していても、読み込み済みの後半が残っていれば
+ * そこへ移動できるようにする。逆に終端かつ後半がなければ無効にする。
+ */
+export function isLoadMoreEnabled(
+  noMoreOlder: boolean,
+  loadedCount: number,
+  viewIndex: number,
+  amount: number,
+): boolean {
+  if (!noMoreOlder) return true;
+  return loadedCount > viewIndex + amount;
 }

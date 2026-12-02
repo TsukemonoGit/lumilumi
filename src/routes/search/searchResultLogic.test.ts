@@ -4,6 +4,8 @@ import type { EventPacket } from "rx-nostr";
 import {
   getNextViewIndex,
   getOldestCreatedAt,
+  isEndOfOlderEvents,
+  isLoadMoreEnabled,
   mergeEventPackets,
   resolveLoadMoreUntil,
   shouldFetchOlder,
@@ -84,6 +86,45 @@ describe("shouldFetchOlder", () => {
     expect(shouldFetchOlder(90, 0, 50, 40)).toBe(false);
     expect(shouldFetchOlder(100, 40, 50, 40)).toBe(true);
     expect(shouldFetchOlder(130, 40, 50, 40)).toBe(false);
+  });
+});
+
+describe("isEndOfOlderEvents", () => {
+  test("正常完了で要求数未満なら終端と判断する", () => {
+    expect(isEndOfOlderEvents("complete", 0, 50)).toBe(true);
+    expect(isEndOfOlderEvents("complete", 49, 50)).toBe(true);
+  });
+
+  test("正常完了でも要求数以上なら終端にしない", () => {
+    expect(isEndOfOlderEvents("complete", 50, 50)).toBe(false);
+    expect(isEndOfOlderEvents("complete", 54, 50)).toBe(false);
+  });
+
+  test("時間切れ・通信エラーでは終端にしない（再試行できる）", () => {
+    expect(isEndOfOlderEvents("timeout", 0, 50)).toBe(false);
+    expect(isEndOfOlderEvents("timeout", 10, 50)).toBe(false);
+    expect(isEndOfOlderEvents("error", 0, 50)).toBe(false);
+    expect(isEndOfOlderEvents(undefined, 0, 50)).toBe(false);
+  });
+});
+
+describe("isLoadMoreEnabled", () => {
+  test("終端に達していなければ押せる", () => {
+    expect(isLoadMoreEnabled(false, 50, 0, 50)).toBe(true);
+    expect(isLoadMoreEnabled(false, 0, 0, 50)).toBe(true);
+  });
+
+  test("終端でも読み込み済みの後半が残っていれば押せる", () => {
+    // 100件読み込み済みで先頭50件を表示中
+    expect(isLoadMoreEnabled(true, 100, 0, 50)).toBe(true);
+    // 一度末尾まで進んだ後、Prevで戻った状態
+    expect(isLoadMoreEnabled(true, 100, 40, 50)).toBe(true);
+  });
+
+  test("終端かつ後半がなければ押せない", () => {
+    expect(isLoadMoreEnabled(true, 50, 0, 50)).toBe(false);
+    expect(isLoadMoreEnabled(true, 100, 80, 50)).toBe(false);
+    expect(isLoadMoreEnabled(true, 100, 50, 50)).toBe(false);
   });
 });
 

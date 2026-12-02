@@ -2,6 +2,7 @@
   import { afterNavigate } from "$app/navigation";
   import { nowProgress, queryClient, tie } from "#lib/stores/stores.ts";
 
+  import type { PromiseReqStatus } from "#lib/func/nostr.ts";
   import type { ReqStatus } from "#lib/types.ts";
   import { createQuery, type QueryKey } from "@tanstack/svelte-query";
   import { SkipForward, Triangle } from "@lucide/svelte";
@@ -28,6 +29,8 @@
   import { useSearchEventList } from "#lib/stores/useSearchEventList.ts";
   import {
     getNextViewIndex,
+    isEndOfOlderEvents,
+    isLoadMoreEnabled,
     mergeEventPackets,
     resolveLoadMoreUntil,
     shouldFetchOlder,
@@ -70,10 +73,15 @@
   }: Props = $props();
 
   let allUniqueEvents: Nostr.Event[] = [];
+  let loadedEventCount = $state(0);
   const fetchAmount = 50;
   let isLoadingOlderEvents = false;
-  let loadMoreDisabled = $state(false);
+  let noMoreOlder = $state(false);
   const untilStatus = writable<ReqStatus>("loading");
+
+  const loadMoreEnabled = $derived(
+    isLoadMoreEnabled(noMoreOlder, loadedEventCount, viewIndex, amount),
+  );
 
   const operator = pipe(
     tie,
@@ -161,7 +169,7 @@
     }
     isOnMount = true;
     isLoadingOlderEvents = true;
-    loadMoreDisabled = false;
+    noMoreOlder = false;
     $nowProgress = true;
 
     try {
@@ -204,7 +212,10 @@
   const handleNext = async () => {
     if (isLoadingOlderEvents || $nowProgress) return;
 
-    if (shouldFetchOlder(allUniqueEvents.length, viewIndex, amount, sift)) {
+    if (
+      !noMoreOlder &&
+      shouldFetchOlder(allUniqueEvents.length, viewIndex, amount, sift)
+    ) {
       const olderData = queryClient.getQueryData<EventPacket[]>([
         ...queryKey,
         "olderData",
@@ -222,6 +233,8 @@
       isLoadingOlderEvents = true;
       $nowProgress = true;
 
+      let requestStatus: PromiseReqStatus | undefined;
+
       try {
         const older = await loadOlderEvents(
           fetchAmount,
@@ -236,15 +249,20 @@
             updateViewEvent(partialData);
           },
           5000,
+          (status) => {
+            requestStatus = status;
+          },
         );
 
         if (older.length > 0) {
           updateQueryDataForOlder(older);
         }
 
-        // 取得件数が要求数より少なければ、それ以上古い投稿はないと判断する
-        if (older.length < fetchAmount) {
-          loadMoreDisabled = true;
+        // 時間切れ・通信エラーでは「終端」と判断しない。
+        // 正常完了（EOSE）で要求数未満だったときだけ、それ以上古い投稿が
+        // ないと判断する。失敗時は noMoreOlder を立てず再試行できるようにする。
+        if (isEndOfOlderEvents(requestStatus, older.length, fetchAmount)) {
+          noMoreOlder = true;
         }
       } catch (e) {
         console.error("Failed to load older search results:", e);
@@ -307,6 +325,7 @@
     if (!partialData) {
       //allUniqueEvents全イベント数の更新はpartialDataがないときだけ
       allUniqueEvents = allEv;
+      loadedEventCount = allEv.length;
     }
 
     displayEvents.set(sliceVisibleEvents(allEv, viewIndex, amount));
@@ -330,6 +349,7 @@
     class=" w-full rounded-md bg-magnum-600 py-2 disabled:opacity-25 flex justify-center items-center font-bold text-lg text-magnum-200 gap-2 my-1 hover:brightness-110 active:brightness-90 active:scale-95 duration-200 transition"
     onclick={() => handleClickTop()}
     disabled={$nowProgress}
+    aria-label="scroll to top"
     ><SkipForward
       size={20}
       class="mx-auto -rotate-90 stroke-magnum-200 fill-magnum-200"
@@ -340,6 +360,7 @@
     disabled={$nowProgress}
     class="rounded-md bg-magnum-600 w-full py-2 disabled:opacity-25 flex justify-center items-center font-bold text-lg text-magnum-200 gap-2 my-1 hover:brightness-110 active:brightness-90 active:scale-95 duration-200 transition"
     onclick={() => handlePrev()}
+    aria-label="previous page"
     ><Triangle
       size={20}
       class="mx-auto stroke-magnum-200 fill-magnum-200"
@@ -368,7 +389,7 @@
 
 {#if displayEvents.get() && displayEvents.get().length > 0}
   <button
-    disabled={$nowProgress || loadMoreDisabled}
+    disabled={$nowProgress || !loadMoreEnabled}
     class=" rounded-md bg-magnum-600 w-full py-2 disabled:opacity-25 flex justify-center items-center font-bold text-lg text-magnum-200 gap-2 my-1 hover:brightness-110 active:brightness-90 active:scale-95 duration-200 transition"
     onclick={() => handleNext()}
     ><Triangle
