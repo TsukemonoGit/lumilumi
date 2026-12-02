@@ -50,10 +50,14 @@ export async function loadOlderEvents(
   }
 
   // Prepare filters with limit and timestamp boundaries
+  // 元のフィルタに until がある場合（until検索など）は、そこより新しい方向へ
+  // 取りに行かないように clamp する。呼び出し側の until が now() などに
+  // なっていても、検索条件の上限を壊さないための保険。
   const newFilters = filters.map((filter) => ({
     ...filter,
     limit: sift + 4,
-    until: until,
+    until:
+      filter.until !== undefined ? Math.min(until, filter.until) : until,
     //since: undefined,
   }));
 
