@@ -30,9 +30,14 @@
     String(part.attrs?.find((tag) => tag[0] === "height")?.[1] ?? "288"),
   );
 
+  let imageLabel = $derived(
+    `${$_("alia.label.image")}${title || alt ? `: ${title || alt}` : ""}`,
+  );
+
   const openModal = () => {
     if (!src) return;
-    $viewMediaModal = { index: 0, mediaList: [src] };
+    const resolvedUrl = new URL(src, window.location.href).href;
+    $viewMediaModal = { index: 0, mediaList: [resolvedUrl] };
   };
 </script>
 
@@ -40,7 +45,7 @@
   <button
     type="button"
     class="cursor-zoom-in overflow-hidden"
-    aria-label={$_("alia.label.image")}
+    aria-label={imageLabel}
     onclick={openModal}
   >
     <img

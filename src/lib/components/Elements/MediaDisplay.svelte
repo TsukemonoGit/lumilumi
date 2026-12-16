@@ -37,6 +37,10 @@
   let isInitialized = $state(false);
   let loadingStatus: "loading" | "error" | "loaded" = $state("loading");
 
+  // 現在の画像URL取得
+  let currentImageUrl = $derived(displayImages[displayIndex]?.url ?? "");
+  let currentImageType = $derived(displayImages[displayIndex]?.type ?? "image");
+
   // ダイアログ作成
   const { elements, states } = createDialog({ forceVisible: true });
   const { overlay, content, close, portalled } = elements;
@@ -466,18 +470,55 @@
     }
   }
 
+  // object-contain で余白ができる場合も含め、実際に描画されている範囲を返す
+  function getDrawnImageBounds() {
+    if (!imgEl) return null;
+    const rect = imgEl.getBoundingClientRect();
+    const naturalWidth = imgEl.naturalWidth;
+    const naturalHeight = imgEl.naturalHeight;
+    if (
+      !naturalWidth ||
+      !naturalHeight ||
+      rect.width === 0 ||
+      rect.height === 0
+    ) {
+      return rect;
+    }
+
+    const imageAspect = naturalWidth / naturalHeight;
+    const boxAspect = rect.width / rect.height;
+    if (Math.abs(imageAspect - boxAspect) < 0.001) return rect;
+
+    let width = rect.width;
+    let height = rect.height;
+    if (imageAspect > boxAspect) {
+      height = width / imageAspect;
+    } else {
+      width = height * imageAspect;
+    }
+
+    const left = rect.left + (rect.width - width) / 2;
+    const top = rect.top + (rect.height - height) / 2;
+    return {
+      left,
+      top,
+      right: left + width,
+      bottom: top + height,
+    };
+  }
+
   function handleViewportClick(e: MouseEvent) {
     if (suppressClick) {
       suppressClick = false;
       return;
     }
-    const rect = imgEl?.getBoundingClientRect();
-    if (!rect) return;
+    const bounds = getDrawnImageBounds();
+    if (!bounds) return;
     const insideImage =
-      e.clientX >= rect.left &&
-      e.clientX <= rect.right &&
-      e.clientY >= rect.top &&
-      e.clientY <= rect.bottom;
+      e.clientX >= bounds.left &&
+      e.clientX <= bounds.right &&
+      e.clientY >= bounds.top &&
+      e.clientY <= bounds.bottom;
     if (!insideImage) {
       closeDialog();
     }
@@ -490,11 +531,16 @@
     };
   }
 
-  // 画像変更時のロード状態・ズーム状態リセット
+  // 画像変更時のズーム状態リセット
   $effect(() => {
     if (!displayImages[displayIndex]) return;
-    loadingStatus = "loading";
     resetView();
+  });
+
+  // 画像URL変更時のロード状態リセット
+  $effect(() => {
+    if (!currentImageUrl) return;
+    loadingStatus = "loading";
   });
 
   // キーボード操作
@@ -548,9 +594,6 @@
     return () => window.removeEventListener("keydown", onKeyDown);
   });
 
-  // 現在の画像URL取得
-  let currentImageUrl = $derived(displayImages[displayIndex]?.url ?? "");
-  let currentImageType = $derived(displayImages[displayIndex]?.type ?? "image");
   let viewportCursorClass = $derived(
     isDragging
       ? "cursor-grabbing"
