@@ -7,11 +7,11 @@
     ZoomOut,
   } from "@lucide/svelte";
   import { fade } from "svelte/transition";
-  import { popStack } from "#lib/stores/stores.ts";
   import { userPromiseUrl, type UrlType } from "#lib/func/useUrl.ts";
-  import { goto } from "$app/navigation";
   import { page } from "$app/state";
+  import { afterNavigate } from "$app/navigation";
   import { untrack } from "svelte";
+  import { createHistoryDialog } from "#lib/func/historyDialog.ts";
   import CloseButton from "./CloseButton.svelte";
 
   interface Props { modalOpen: boolean; images?: string[]; currentIndex?: number }
@@ -34,15 +34,30 @@
   // 状態管理
   let displayImages: MediaItem[] = $state([]);
   let displayIndex = $state(0); // displayImages配列内でのインデックス
-  let isInitialized = $state(false);
   let loadingStatus: "loading" | "error" | "loaded" = $state("loading");
 
   // 現在の画像URL取得
   let currentImageUrl = $derived(displayImages[displayIndex]?.url ?? "");
   let currentImageType = $derived(displayImages[displayIndex]?.type ?? "image");
 
+  const dialog = createHistoryDialog(DIALOG_ID);
+
+  // 閉じる要求が進行中かどうか（戻る連打で二重に history.back しない）
+  let closing = false;
+
   // ダイアログ作成
-  const { elements, states } = createDialog({ forceVisible: true });
+  const { elements, states } = createDialog({
+    forceVisible: true,
+    onOpenChange: ({ curr, next }) => {
+      // melt-ui 起点の閉じる操作（Esc・外側クリック・$close）は
+      // 履歴を戻す形に変換する。履歴が戻るまで開いたままにする。
+      if (!next && dialog.isCurrent()) {
+        requestClose();
+        return curr;
+      }
+      return next;
+    },
+  });
   const { overlay, content, close, portalled } = elements;
   const { open: dialogOpen } = states;
 
@@ -111,38 +126,76 @@
     };
   }
 
-  // 履歴付きでダイアログを開く
-  async function openDialogWithHistory() {
-     if (displayImages.length === 0) return;
-     const dialogState = createDialogState();
-     await goto("", { shallow: true, state: dialogState });
+  function mediaViewSignature(state: MediaViewState): string {
+    return `${state.imageUrls.join("\n")}|${state.currentIndex ?? 0}`;
   }
+
+  // 開く要求の世代管理（連続クリック時に古い非同期処理を破棄する）
+  let openToken = 0;
+  // 最後に page.state から読み込んだ内容（同じ内容で再ロードしない）
+  let loadedSignature = "";
+
+  // 実際のページ遷移が起きたら、進行中のオープンを取り消す
+  // （画像の種類判定を待っている間に別ページへ移動した場合の取りこぼし防止）
+  afterNavigate((navigate) => {
+    if (navigate.type === "enter") return;
+    const sameUrl = navigate.from?.url.href === navigate.to?.url.href;
+    if (navigate.shallow || (navigate.type === "popstate" && sameUrl)) return;
+    openToken++;
+  });
 
   // ダイアログを開く処理
   async function openDialog(imageUrls: string[], targetIndex: number = 0) {
-    displayImages = await filterValidImages(imageUrls);
+    const token = ++openToken;
+    const items = await filterValidImages(imageUrls);
 
-    if (displayImages.length === 0) return;
+    if (token !== openToken || items.length === 0) return;
 
+    displayImages = items;
     displayIndex = findDisplayIndex(targetIndex);
     currentIndex = getOriginalIndex();
+    resetView();
+    closing = false;
 
-
-    // 初期化完了後のみ履歴操作
-    if (isInitialized) {
-      await openDialogWithHistory();
+    const dialogState = createDialogState();
+    const mediaViewState = dialogState.dialogOpen?.mediaView;
+    if (mediaViewState) {
+      loadedSignature = mediaViewSignature(mediaViewState);
     }
-    // goto完了後に開く（待機中に空になった場合は開かない）
-     if (displayImages.length > 0) {
-       $dialogOpen = true;
-     }
+    // 既にこのダイアログの履歴エントリ上にいる場合は push せず置き換える
+    await dialog.open(dialogState);
+
+    // 開いている間に閉じられた / 別の遷移が起きた場合は、積んだ履歴を戻す
+    if (token !== openToken) {
+      requestClose();
+      return;
+    }
   }
 
   // ダイアログを閉じる処理
   function closeDialog() {
     $dialogOpen = false;
     modalOpen = false;
-    loadingStatus = "loading";
+    // 進行中のオープンを取り消し、次回に備えて読み込み済み状態をリセットする
+    openToken++;
+    loadedSignature = "";
+  }
+
+  // UI（閉じるボタン・画像外クリック・Esc）からの閉じる要求
+  function requestClose() {
+    if (closing) return;
+
+    // 進行中のオープンがあれば取り消す
+    openToken++;
+
+    if (dialog.requestClose()) {
+      closing = true;
+      // 何らかの理由で履歴が戻らなかった場合に備えてロックを解除する
+      setTimeout(() => (closing = false), 1000);
+      return;
+    }
+
+    closeDialog();
   }
 
   // 外部からの開く要求の処理
@@ -155,41 +208,41 @@
     }
   });
 
-  // 初期化処理
+  // 履歴（page.state）を開閉の正とする。
+  // 復元・ブラウザバック・進む・UIからのオープンをすべてここで同期する。
   $effect(() => {
-    if (isInitialized) return;
+    const mediaViewState = page.state?.dialogOpen?.mediaView as
+      | MediaViewState
+      | undefined;
 
-    isInitialized = true;
+    if (!mediaViewState?.imageUrls?.length) {
+      if ($dialogOpen) {
+        untrack(() => closeDialog());
+      }
+      return;
+    }
 
-    // ページ状態からの復元
-    const mediaViewState = page.state?.dialogOpen?.mediaView as MediaViewState;
-    if (mediaViewState?.imageUrls?.length > 0) {
-      untrack(() => {
-        openDialog(mediaViewState.imageUrls, mediaViewState.currentIndex ?? 0);
-      });
+    // 履歴側の内容が変わったときだけ画像を読み込む
+    const signature = mediaViewSignature(mediaViewState);
+    if (signature !== loadedSignature) {
+      loadedSignature = signature;
+      untrack(() =>
+        openDialog(mediaViewState.imageUrls, mediaViewState.currentIndex ?? 0),
+      );
+    }
+
+    // 画像の準備ができていれば表示する
+    if (displayImages.length > 0) {
+      $dialogOpen = true;
     }
   });
 
-  // ブラウザバック処理
+  // 閉じたあとの後始末
   $effect(() => {
-    const shouldClose = $popStack?.[0]?.id === DIALOG_ID;
-
-    if (shouldClose) {
-      untrack(() => {
-        closeDialog();
-        popStack.update((stack) =>
-          stack.filter((entry) => entry.id !== DIALOG_ID),
-        );
-      });
-    }
-  });
-
-  // ページ状態変更監視
-  $effect(() => {
-    const currentDialogState = page.state?.dialogOpen?.id === DIALOG_ID;
-    if ($dialogOpen && !currentDialogState) {
-      untrack(() => closeDialog());
-    }
+    if ($dialogOpen) return;
+    modalOpen = false;
+    loadingStatus = "loading";
+    closing = false;
   });
 
   // ズーム・パン状態
@@ -520,7 +573,7 @@
       e.clientY >= bounds.top &&
       e.clientY <= bounds.bottom;
     if (!insideImage) {
-      closeDialog();
+      requestClose();
     }
   }
 
@@ -561,6 +614,10 @@
       }
 
       switch (event.key) {
+        case "Escape":
+          event.preventDefault();
+          requestClose();
+          break;
         case "ArrowLeft":
           if (displayImages.length > 1) {
             event.preventDefault();
