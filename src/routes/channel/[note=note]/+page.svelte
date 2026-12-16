@@ -40,7 +40,7 @@
     }
   });
   afterNavigate((navigate) => {
-    if (navigate.shallow && navigate.type === 'goto') return;
+    if (navigate.shallow) return;
 
     if (navigate.type !== "form" && !isOnMount) {
       isOnMount = true;
@@ -49,7 +49,7 @@
   });
   let view = $state(false);
   beforeNavigate((navigate) => {
-    if (navigate.shallow && navigate.type === 'goto') return;
+    if (navigate.shallow) return;
 
     console.log("beforeNavigate", navigate.type);
     if (navigate.type !== "form") {

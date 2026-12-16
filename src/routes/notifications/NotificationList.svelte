@@ -146,7 +146,7 @@
   });
 
   afterNavigate(async (navigate) => {
-    if (navigate.shallow && navigate.type === 'goto') return;
+    if (navigate.shallow) return;
 
     if (navigate.type !== "form" && !isOnMount) {
       isOnMount = true;

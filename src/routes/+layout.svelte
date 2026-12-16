@@ -139,14 +139,12 @@
 
   // ナビゲーション後の処理
   afterNavigate(async (navigate) => {
-    // 画像モーダル等のshallow goto、または同一URLへのpopstate
+    // 画像モーダル等のshallowな遷移、または同一URLへのpopstate
     // （履歴stateの更新のみ）では表示イベントをリセットしない
+    // shallowな履歴から戻るpopstateは navigate.shallow が true になるため、
+    // typeに関係なくshallowで判定する
     const sameUrl = navigate.from?.url.href === navigate.to?.url.href;
-    if (
-      (navigate.type === "goto" && navigate.shallow) ||
-      (navigate.type === "popstate" && sameUrl)
-    )
-      return;
+    if (navigate.shallow || (navigate.type === "popstate" && sameUrl)) return;
 
     // フォーム送信以外でページ遷移した場合は表示イベントをリセット
     if (navigate.type !== "form") {

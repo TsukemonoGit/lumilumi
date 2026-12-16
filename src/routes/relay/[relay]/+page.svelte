@@ -17,7 +17,7 @@
     init();
   });
   afterNavigate((navigate) => {
-    if (navigate.shallow && navigate.type === 'goto') return;
+    if (navigate.shallow) return;
 
     if (navigate.type === 'form' || isMount) {
       return;
@@ -26,7 +26,7 @@
   });
 
   beforeNavigate((navigate) => {
-    if (navigate.shallow && navigate.type === 'goto') return;
+    if (navigate.shallow) return;
 
     if (navigate.type !== 'form') {
       relayUrl = undefined;

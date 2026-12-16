@@ -36,7 +36,7 @@
   let targetPosition: "visible" | "above" | "below" = $state("visible");
   let noteParam = $derived(page.params.note);
   beforeNavigate((navi) => {
-    if (navi.shallow && navi.type === 'goto') return;
+    if (navi.shallow) return;
 
     // console.log(navi);
     if (navi.type === "goto") {

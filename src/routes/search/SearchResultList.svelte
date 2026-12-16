@@ -142,14 +142,10 @@
   });
 
   afterNavigate(async (navigate) => {
-    // 画像モーダル等のshallow goto、または同一URLへのpopstate
+    // 画像モーダル等のshallowな遷移、または同一URLへのpopstate
     // （履歴stateの更新のみ）では再取得しない
     const sameUrl = navigate.from?.url.href === navigate.to?.url.href;
-    if (
-      (navigate.type === "goto" && navigate.shallow) ||
-      (navigate.type === "popstate" && sameUrl)
-    )
-      return;
+    if (navigate.shallow || (navigate.type === "popstate" && sameUrl)) return;
 
     if (navigate.type !== "form" && !isOnMount) {
       await init();

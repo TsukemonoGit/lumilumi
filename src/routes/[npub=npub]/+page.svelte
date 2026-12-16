@@ -120,7 +120,7 @@
   });
 
   afterNavigate(async (navigate) => {
-    if (navigate.shallow && navigate.type === 'goto') return;
+    if (navigate.shallow) return;
 
     if (navigate.type !== "form") {
       console.log("form");
@@ -139,8 +139,8 @@
     }
   });
 
-  beforeNavigate(({ shallow, type }) => {
-    if (shallow && type === 'goto') return;
+  beforeNavigate(({ shallow }) => {
+    if (shallow) return;
 
     view = false;
     value.set("");
@@ -198,8 +198,8 @@
     isBirthDay = checkBirthDay(prof);
   };
 
-  beforeNavigate(({ shallow, type }) => {
-    if (shallow && type === 'goto') return;
+  beforeNavigate(({ shallow }) => {
+    if (shallow) return;
 
     since = undefined;
     isBirthDay = false;

@@ -230,7 +230,7 @@
   }
 
   beforeNavigate((nav) => {
-    if (nav.shallow && nav.type === 'goto') return;
+    if (nav.shallow) return;
 
     deleteCache();
   });
