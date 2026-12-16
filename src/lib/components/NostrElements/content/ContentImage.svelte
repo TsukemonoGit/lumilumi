@@ -41,7 +41,7 @@
     >{/if}
   <div>
     <button
-      class="w-fit h-fit overflow-hidden"
+      class="w-fit h-fit cursor-zoom-in overflow-hidden"
       aria-label={$_("alia.label.image")}
       onclick={() => openModal(number ?? 0)}
       ><img
