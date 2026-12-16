@@ -275,7 +275,7 @@
   });
 
   afterNavigate(async (navigate) => {
-    if (navigate.shallow && navigate.type === 'goto') return;
+    if (navigate.shallow) return;
 
     if (navigate.type === "form" || isInitializing) {
       console.log("[GlobalPage] skipping initialization on form navigation");
@@ -287,8 +287,8 @@
     isInitializing = false;
   });
 
-  beforeNavigate(({ shallow, type }) => {
-    if (shallow && type === 'goto') return;
+  beforeNavigate(({ shallow }) => {
+    if (shallow) return;
 
     console.log("[GlobalPage] navigating away, cleaning up");
     isInitializing = false;

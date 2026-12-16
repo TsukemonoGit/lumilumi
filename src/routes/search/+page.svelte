@@ -62,11 +62,11 @@
   let initId = 0;
   afterNavigate((navigate) => {
     // 検索フォーム由来のURL更新、または画像モーダル等のshallowな
-    // goto / 同一URLへのpopstate（履歴stateの更新のみ）では検索をやり直さない
+    // 遷移 / 同一URLへのpopstate（履歴stateの更新のみ）では検索をやり直さない
     const sameUrl = navigate.from?.url.href === navigate.to?.url.href;
     if (
-      (navigate.type === "goto" &&
-        (internalNavigation || navigate.shallow)) ||
+      navigate.shallow ||
+      (navigate.type === "goto" && internalNavigation) ||
       (navigate.type === "popstate" && sameUrl)
     )
       return;
@@ -184,11 +184,11 @@
 
   beforeNavigate((navigate) => {
     // 検索フォーム由来のURL更新、または画像モーダル等のshallowな
-    // goto / 同一URLへのpopstate（履歴stateの更新のみ）では検索をやり直さない
+    // 遷移 / 同一URLへのpopstate（履歴stateの更新のみ）では検索をやり直さない
     const sameUrl = navigate.from?.url.href === navigate.to?.url.href;
     if (
-      (navigate.type === "goto" &&
-        (internalNavigation || navigate.shallow)) ||
+      navigate.shallow ||
+      (navigate.type === "goto" && internalNavigation) ||
       (navigate.type === "popstate" && sameUrl)
     )
       return;

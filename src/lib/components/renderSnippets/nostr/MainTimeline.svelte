@@ -38,7 +38,6 @@
   // Types
   import type { ReqStatus } from "#lib/types.ts";
 
-  import { goto } from "$app/navigation";
   import { addDebugLog, debugError, debugInfo, debugWarn } from "#lib/components/Debug/debug.ts";
 
   // Constants
@@ -601,7 +600,11 @@
       } else {
         currentUrl.searchParams.set("idx", viewIndex.toString());
       }
-      goto(currentUrl.toString(), { shallow: true, replace: true, state: { viewIndex } });
+      // SvelteKitのshallow gotoでURLだけ書き換えると、履歴エントリの
+      // pageUrlと実際のURLが食い違い、画像モーダルを戻るで閉じた際に
+      // 本物のページ遷移として扱われてしまう。ネイティブのreplaceStateで
+      // 履歴の状態（SvelteKitのメタデータを含む）を保ったままURLだけ更新する。
+      history.replaceState(history.state, "", currentUrl.toString());
     }
   }
 
