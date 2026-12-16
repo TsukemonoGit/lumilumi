@@ -7,7 +7,6 @@
   import {
     defaultRelays,
     nowProgress,
-    popStack,
     queryClient,
   } from "#lib/stores/stores.ts";
 
@@ -18,9 +17,10 @@
   import { formatToEventPacket, generateResultMessage } from "#lib/func/util.ts";
   import type { EventPacket } from "rx-nostr";
   import type { QueryKey } from "@tanstack/svelte-query";
-  import { goto } from "$app/navigation";
+  import { afterNavigate } from "$app/navigation";
   import { page } from "$app/state";
   import { untrack } from "svelte";
+  import { createHistoryDialog } from "#lib/func/historyDialog.ts";
   import { safePublishEvent } from "#lib/func/publishError.ts";
   import CloseButton from "#lib/components/Elements/CloseButton.svelte";
   import { addToast } from "#lib/components/Elements/Toast.svelte";
@@ -50,31 +50,37 @@
     categories = categories.map((cat, i) => i === index ? { value } : cat);
   };
   const id = "createChannel";
-  const handleClickCreate = () => {
-    $dialogOpen = true;
-    goto("", { shallow: true, state: { dialogOpen: { id } } });
+  const dialog = createHistoryDialog(id);
+  // 閉じる要求が進行中かどうか（戻る連打で二重に history.back しない）
+  let closing = false;
+  // 開く要求の世代管理（開いている途中で閉じられた場合は開き直さない）
+  let openToken = 0;
+
+  const handleClickCreate = async () => {
+    const token = ++openToken;
+    await dialog.open();
+
+    // 開いている間に閉じられた / 別の遷移が起きた場合は、積んだ履歴を戻す
+    if (token !== openToken) {
+      dialog.requestClose();
+      return;
+    }
+
+    if (dialog.isCurrent()) {
+      $dialogOpen = true;
+    }
   };
 
-  // ブラウザバックなどでpopStackからナビゲーション変更があった場合
-  $effect(() => {
-    const logEntry = $popStack?.[0]?.id === id;
+  // 履歴が戻って、このダイアログのエントリでなくなったら閉じる
+  afterNavigate((navigate) => {
+    if (navigate.type === "enter") return;
 
-    if (logEntry) {
-      untrack(() => {
-        $dialogOpen = false;
+    const isPopstate = navigate.type === "popstate";
+    const isRealNavigation = !navigate.shallow && !isPopstate;
+    if (!isPopstate && !isRealNavigation) return;
 
-        popStack.update((stack) => stack.filter((entry) => entry.id !== id));
-      });
-    }
-  });
-
-  // 外部からのページ状態変更を監視
-  $effect(() => {
-    const currentDialogState = page.state?.dialogOpen?.id === id;
-    if ($dialogOpen && !currentDialogState) {
-      untrack(() => {
-        $dialogOpen = false;
-      });
+    if (page.state?.dialogOpen?.id !== id && $dialogOpen) {
+      untrack(() => closeDialog());
     }
   });
 
@@ -157,8 +163,8 @@
       // 完了メッセージと画面遷移
       //alert($_("channel.create.success"));
 
-      // ダイアログを閉じる
-      closeDialog();
+      // ダイアログを閉じる（履歴も消費する）
+      requestClose();
 
       // 作成したチャンネルページに遷移する場合（オプション）
       // window.location.href = `/channel/${nip19.noteEncode(mockEventId)}`;
@@ -249,6 +255,14 @@
   } = createDialog({
     forceVisible: true,
     closeOnOutsideClick: false,
+    onOpenChange: ({ curr, next }) => {
+      // melt-ui 起点の閉じる操作（Esc・$close）は履歴を戻す形に変換する
+      if (!next && dialog.isCurrent()) {
+        requestClose();
+        return curr;
+      }
+      return next;
+    },
   });
 
   const closeDialog = () => {
@@ -259,9 +273,28 @@
     categories = [{ value: "" }];
     addToList = true;
     error = "";
+    closing = false;
+    openToken++;
 
     // ダイアログを閉じる
     $dialogOpen = false;
+  };
+
+  // UI（キャンセル・×・Esc・$close）からの閉じる要求
+  const requestClose = () => {
+    if (closing) return;
+
+    // 進行中のオープンがあれば取り消す
+    openToken++;
+
+    if (dialog.requestClose()) {
+      closing = true;
+      // 何らかの理由で履歴が戻らなかった場合に備えてロックを解除する
+      setTimeout(() => (closing = false), 1000);
+      return;
+    }
+
+    closeDialog();
   };
 </script>
 
@@ -400,7 +433,7 @@
       <div class="mt-6 flex justify-end gap-4">
         <!-- キャンセル -->
         <button
-          onclick={closeDialog}
+          onclick={requestClose}
           class="inline-flex h-10 items-center justify-center rounded-md
                   bg-neutral-800 border border-neutral-700 px-4 font-medium leading-none text-white"
         >
@@ -419,7 +452,7 @@
         </button>
       </div>
 
-      <CloseButton useMelt={$close} ariaLabel="close" onclick={closeDialog} />
+      <CloseButton useMelt={$close} ariaLabel="close" onclick={requestClose} />
     </div>
   </div>
 {/if}

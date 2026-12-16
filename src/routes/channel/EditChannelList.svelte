@@ -6,15 +6,16 @@
   import * as Nostr from "nostr-typedef";
   import { latest, type EventPacket } from "rx-nostr";
   import { usePromiseReq } from "#lib/func/nostr.ts";
-  import { nowProgress, popStack, queryClient } from "#lib/stores/stores.ts";
+  import { nowProgress, queryClient } from "#lib/stores/stores.ts";
   import { pipe } from "rxjs";
   import ChannelMetadata from "#lib/components/NostrElements/kindEvents/ChannelMetadata.svelte";
   import * as nip19 from "nostr-tools/nip19";
   import type { QueryKey } from "@tanstack/svelte-query";
   import { formatToEventPacket, generateResultMessage } from "#lib/func/util.ts";
-  import { goto } from "$app/navigation";
+  import { afterNavigate } from "$app/navigation";
   import { page } from "$app/state";
   import { tick, untrack } from "svelte";
+  import { createHistoryDialog } from "#lib/func/historyDialog.ts";
   import { lumiSetting } from "#lib/stores/globalRunes.svelte.ts";
   import { safePublishEvent } from "#lib/func/publishError.ts";
   import CloseButton from "#lib/components/Elements/CloseButton.svelte";
@@ -32,6 +33,13 @@
   let querykey: QueryKey = $derived(["kind10005", lumiSetting.value.pubkey]);
   let kind10005: Nostr.Event | undefined = $state();
 
+  const id = "editChannelList";
+  const dialog = createHistoryDialog(id);
+  // 閉じる要求が進行中かどうか（戻る連打で二重に history.back しない）
+  let closing = false;
+  // 開く要求の世代管理（開いている途中で閉じられた場合は開き直さない）
+  let openToken = 0;
+
   const {
     elements: {
       trigger,
@@ -46,38 +54,69 @@
   } = createDialog({
     forceVisible: true,
     closeOnOutsideClick: false,
+    onOpenChange: ({ curr, next }) => {
+      // melt-ui 起点の閉じる操作（Esc・$close）は履歴を戻す形に変換する
+      if (!next && dialog.isCurrent()) {
+        requestClose();
+        return curr;
+      }
+      return next;
+    },
   });
   let includeHeyaId = $state(false);
-  const id = "editChannelList";
 
-  // ブラウザバックなどでpopStackからナビゲーション変更があった場合
-  $effect(() => {
-    const logEntry = $popStack?.[0]?.id === id;
+  // 履歴が戻って、このダイアログのエントリでなくなったら閉じる
+  afterNavigate((navigate) => {
+    if (navigate.type === "enter") return;
 
-    if (logEntry) {
-      untrack(() => {
-        $dialogOpen = false;
+    const isPopstate = navigate.type === "popstate";
+    const isRealNavigation = !navigate.shallow && !isPopstate;
+    if (!isPopstate && !isRealNavigation) return;
 
-        popStack.update((stack) => stack.filter((entry) => entry.id !== id));
-      });
+    if (page.state?.dialogOpen?.id !== id && $dialogOpen) {
+      untrack(() => closeDialog());
     }
   });
 
-  // 外部からのページ状態変更を監視
-  $effect(() => {
-    const currentDialogState = page.state?.dialogOpen?.id === id;
-    if ($dialogOpen && !currentDialogState) {
-      untrack(() => {
-        $dialogOpen = false;
-      });
-    }
-  });
+  const closeDialog = () => {
+    closing = false;
+    openToken++;
+    $dialogOpen = false;
+  };
 
-  editChannelListOpen.subscribe(async (value) => {
-    if (value) {
+  // UI（×・Esc・$close）からの閉じる要求
+  const requestClose = () => {
+    if (closing) return;
+
+    // 進行中のオープンがあれば取り消す
+    openToken++;
+
+    if (dialog.requestClose()) {
+      closing = true;
+      // 何らかの理由で履歴が戻らなかった場合に備えてロックを解除する
+      setTimeout(() => (closing = false), 1000);
+      return;
+    }
+
+    closeDialog();
+  };
+
+  // 外部（メニュー等）からのオープン要求
+  $effect(() => {
+    return editChannelListOpen.subscribe(async (value) => {
+      if (!value) return;
+
+      const token = ++openToken;
+      await dialog.open();
+
+      // 開いている間に閉じられた / 別の遷移が起きた場合は、積んだ履歴を戻す
+      if (token !== openToken) {
+        dialog.requestClose();
+        return;
+      }
+
+      if (!dialog.isCurrent()) return;
       $dialogOpen = true;
-      console.log("open", value);
-      goto("", { shallow: true, state: { dialogOpen: { id } } });
 
       // 最新の10005を取得する
       $nowProgress = true;
@@ -96,7 +135,7 @@
         console.log("含まれていないので追加する？");
         includeHeyaId = false;
       }
-    }
+    });
   });
 
   async function getNewestData(): Promise<Nostr.Event | undefined> {
@@ -188,8 +227,8 @@
         includeHeyaId = !includeHeyaId;
         queryClient.setQueryData(querykey, formatToEventPacket(kind10005));
 
-        // ダイアログを閉じる
-        $dialogOpen = false;
+        // ダイアログを閉じる（履歴も消費する）
+        requestClose();
       }
     } catch (error) {
       console.error("イベント送信エラー:", error);

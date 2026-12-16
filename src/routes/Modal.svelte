@@ -5,6 +5,7 @@
   import { createDialog, melt } from "@melt-ui/svelte";
 
   import { fade } from "svelte/transition";
+  import { afterNavigate } from "$app/navigation";
   import { page } from "$app/state";
   import { createHistoryDialog } from "#lib/func/historyDialog.ts";
   import CloseButton from "#lib/components/Elements/CloseButton.svelte";
@@ -16,10 +17,15 @@
   let closing = false;
   // 開く要求が進行中かどうか（連続オープンで履歴を二重に積まない）
   let opening = false;
+  // 開く要求の世代管理（開いている途中で閉じられた場合は開き直さない）
+  let openToken = 0;
 
   // UI（閉じるボタン・オーバーレイ・Esc）からの閉じる要求
   function requestClose() {
     if (closing) return;
+
+    // 進行中のオープンがあれば取り消す
+    openToken++;
 
     if (dialog.requestClose()) {
       closing = true;
@@ -51,26 +57,44 @@
   async function openDialogWithHistory() {
     if (opening) return;
     opening = true;
+    const token = ++openToken;
     try {
       await dialog.open();
     } finally {
       opening = false;
     }
+
+    // 開いている間に閉じられた / 別の遷移が起きた場合は、積んだ履歴を戻す
+    if (token !== openToken) {
+      dialog.requestClose();
+    }
   }
 
   let modal: ModalState | null = $state(null);
 
-  // 履歴（page.state）を開閉の正とする
+  // 履歴がこのモーダルのエントリのときに開く
+  // （閉じる判定は afterNavigate 側で行う。別ダイアログが上に積まれた場合に
+  //   閉じてしまわないようにするため）
   $effect(() => {
     const isDialog = page.state?.dialogOpen?.id === id;
+    if (isDialog && modal) $dialogOpen = true;
+  });
 
-    if (isDialog) {
-      if (modal) $dialogOpen = true;
-      return;
-    }
+  // 履歴が戻って、このモーダルのエントリでなくなったら閉じる。
+  // - popstate（ブラウザバック / UIからの requestClose による back）は常に判定する
+  // - 通常のページ遷移では、shallow でないときだけ閉じる
+  afterNavigate((navigate) => {
+    if (navigate.type === "enter") return;
 
-    if ($dialogOpen) {
-      untrack(() => ($dialogOpen = false));
+    const isPopstate = navigate.type === "popstate";
+    const isRealNavigation = !navigate.shallow && !isPopstate;
+    if (!isPopstate && !isRealNavigation) return;
+
+    if (page.state?.dialogOpen?.id !== id && $dialogOpen) {
+      untrack(() => {
+        openToken++;
+        $dialogOpen = false;
+      });
     }
   });
 

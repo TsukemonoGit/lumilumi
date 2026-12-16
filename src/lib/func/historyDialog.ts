@@ -12,8 +12,9 @@ import { page } from "$app/state";
  * これにより「UIで閉じたのに履歴が残る」「戻る1回で閉じない」といった
  * 履歴と表示のズレを防ぐ。
  */
-export function createHistoryDialog(id: string) {
-  const isCurrent = () => page.state?.dialogOpen?.id === id;
+export function createHistoryDialog(id: string | (() => string)) {
+  const getId = typeof id === "function" ? id : () => id;
+  const isCurrent = () => page.state?.dialogOpen?.id === getId();
 
   async function open(state: App.PageState = {}) {
     await goto("", {
@@ -24,7 +25,7 @@ export function createHistoryDialog(id: string) {
         ...state,
         dialogOpen: {
           ...state.dialogOpen,
-          id,
+          id: getId(),
         },
       },
     });

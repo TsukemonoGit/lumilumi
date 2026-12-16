@@ -13,7 +13,6 @@
   import SetDefaultRelays from "#lib/components/renderSnippets/nostr/relay/SetDefaultRelays.svelte";
   import MediaDisplay from "#lib/components/Elements/MediaDisplay.svelte";
   import SetRepoReactions from "#lib/components/renderSnippets/nostr/SetRepoReactions.svelte";
-  import Popstate from "./Popstate.svelte";
   import Modal from "./Modal.svelte";
   import DebugPanel2 from "#lib/components/Debug/DebugPanel2.svelte";
   import AudioPlayerBar from "#lib/components/Player/AudioPlayerBar.svelte";
@@ -344,8 +343,6 @@
 </svelte:head>
 
 <!-- アプリケーション本体 -->
-<Popstate />
-
 <QueryClientProvider client={queryClient}>
   <Toast />
   <NostrMain>

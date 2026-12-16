@@ -137,11 +137,27 @@
 
   // 実際のページ遷移が起きたら、進行中のオープンを取り消す
   // （画像の種類判定を待っている間に別ページへ移動した場合の取りこぼし防止）
+  // あわせて、履歴がこの画像モーダルのエントリでなくなったら閉じる。
   afterNavigate((navigate) => {
     if (navigate.type === "enter") return;
+
+    const isPopstate = navigate.type === "popstate";
     const sameUrl = navigate.from?.url.href === navigate.to?.url.href;
-    if (navigate.shallow || (navigate.type === "popstate" && sameUrl)) return;
-    openToken++;
+    const isRealNavigation = !navigate.shallow && !isPopstate;
+
+    // ページ遷移・別ページへの戻る/進むでは、進行中のオープンを取り消す
+    if (!navigate.shallow && !(isPopstate && sameUrl)) {
+      openToken++;
+    }
+
+    // ブラウザバック/UIからのクローズ/popstate で mediaView が無くなったら閉じる
+    if (isPopstate || isRealNavigation) {
+      const hasMediaView =
+        (page.state?.dialogOpen?.mediaView?.imageUrls?.length ?? 0) > 0;
+      if (!hasMediaView && $dialogOpen) {
+        untrack(() => closeDialog());
+      }
+    }
   });
 
   // ダイアログを開く処理
@@ -210,17 +226,14 @@
 
   // 履歴（page.state）を開閉の正とする。
   // 復元・ブラウザバック・進む・UIからのオープンをすべてここで同期する。
+  // 閉じる判定は afterNavigate 側で行う（別ダイアログが上に積まれた場合に
+  // 閉じてしまわないようにするため）。
   $effect(() => {
     const mediaViewState = page.state?.dialogOpen?.mediaView as
       | MediaViewState
       | undefined;
 
-    if (!mediaViewState?.imageUrls?.length) {
-      if ($dialogOpen) {
-        untrack(() => closeDialog());
-      }
-      return;
-    }
+    if (!mediaViewState?.imageUrls?.length) return;
 
     // 履歴側の内容が変わったときだけ画像を読み込む
     const signature = mediaViewSignature(mediaViewState);
