@@ -49,15 +49,16 @@
     requestClose();
   }
 
-  // 外部（メニュー等）からのオープン要求
+  // 外部（メニュー等）からのオープン要求。
+  // false で閉じることはしない。開閉の正は履歴側で、store は
+  // 履歴から閉じられたときに下の effect で false に戻される。
+  // （同じチャンネルのインスタンスがダイアログ内にマウントされたときに
+  // false の初期値で開いているダイアログを閉じてしまうのを防ぐ）
   $effect(() => {
     return editChannelListOpen.subscribe((value) => {
+      if (!value) return;
       untrack(() => {
-        if (value) {
-          dialog.open();
-        } else if (dialog.isOpen()) {
-          dialog.requestClose();
-        }
+        dialog.open();
       });
     });
   });
