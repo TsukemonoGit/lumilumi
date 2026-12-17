@@ -1,11 +1,9 @@
 <script lang="ts">
-  import { createDialog, melt } from "@melt-ui/svelte";
-  import { tick, untrack, type Snippet } from "svelte";
+  import { untrack, type Snippet } from "svelte";
   import { fade } from "svelte/transition";
   import type { Writable } from "svelte/store";
-  import { afterNavigate } from "$app/navigation";
-  import { page } from "$app/state";
   import { createHistoryDialog } from "#lib/func/historyDialog.ts";
+  import { portal } from "#lib/func/portal.ts";
   import CloseButton from "./CloseButton.svelte";
 
   interface Props {
@@ -28,154 +26,67 @@
     closeOnOutsideClick = true,
   }: Props = $props();
 
-  let scrollContainer: HTMLDivElement | null = $state(null);
-
   const dialog = createHistoryDialog(() => id);
+  // 開閉の正は履歴（page.state）。ここから表示状態を導出する。
+  const isOpen = $derived(dialog.isOpen());
 
-  // 閉じる/開く要求が進行中かどうか（連打で二重に history 操作しない）
-  let closing = false;
-  let opening = false;
-  // 開く要求の世代管理（開いている途中で閉じられた場合に開き直さない）
-  let openToken = 0;
-  // 内部から open ストアを更新する際に購読側の二重処理を防ぐ
-  let syncingOpen = false;
-
-  function setOpenStore(value: boolean) {
-    if (!open) return;
-    syncingOpen = true;
-    $open = value;
-    syncingOpen = false;
-  }
-
-  // ローカル状態だけを閉じる（実際のクローズ後の後始末は effect 側）
-  function closeDialog() {
-    $dialogOpen = false;
-    openToken++;
-    closing = false;
-    // 外部 open ストアへも閉じたことを伝える（購読側の再処理は防ぐ）
-    setOpenStore(false);
-  }
-
-  // UI（閉じるボタン・外側クリック・Esc）や外部 open ストアからの閉じる要求
   function requestClose() {
-    if (closing) return;
-
-    // 進行中のオープンがあれば取り消す
-    openToken++;
-
-    if (dialog.requestClose()) {
-      closing = true;
-      // 何らかの理由で履歴が戻らなかった場合に備えてロックを解除する
-      setTimeout(() => (closing = false), 1000);
-      return;
-    }
-
-    closeDialog();
+    dialog.requestClose();
   }
 
-  const {
-    elements: { overlay, content, title, close, portalled },
-    states: { open: dialogOpen },
-  } = createDialog({
-    forceVisible: true,
-    //svelte-ignore state_referenced_locally
-    closeOnOutsideClick,
-    onOpenChange: ({ curr, next }) => {
-      // melt-ui 起点の閉じる操作（Esc・外側クリック・$close）は
-      // 履歴を戻す形に変換する。履歴が戻るまで開いたままにする。
-      if (!next && dialog.isCurrent()) {
-        requestClose();
-        return curr;
-      }
-      return next;
-    },
-  });
-
-  const resetScrollPosition = () => {
-    /*  if (scrollContainer) {
-      scrollContainer.scrollTop = 0;
-    } */
-  };
-
-  const openDialog = async () => {
-    if (opening) return;
-    opening = true;
-    const token = ++openToken;
-    try {
-      await dialog.open();
-      if (token !== openToken) return;
-      if (dialog.isCurrent()) {
-        $dialogOpen = true;
-      }
-    } finally {
-      opening = false;
-    }
-  };
-
-  // ダイアログ開放時のスクロール位置リセット
-  $effect(() => {
-    if ($dialogOpen && scrollContainer) {
-      untrack(async () => {
-        await tick();
-        resetScrollPosition();
-      });
-    }
-  });
-
-  // 外部からのダイアログ制御
-  //初回subscribeのコールバックを無視
+  // 外部 open ストア → 履歴
   $effect(() => {
     if (!open) return;
-
-    let initial = true;
     return open.subscribe((value) => {
-      if (initial) {
-        initial = false;
-        return;
-      }
-      if (syncingOpen) return;
-
-      if (value) {
-        openDialog();
-      } else {
-        requestClose();
-      }
+      untrack(() => {
+        if (value === dialog.isOpen()) return;
+        if (value) dialog.open();
+        else dialog.requestClose();
+      });
     });
   });
 
-  // 履歴が戻って、このダイアログの履歴エントリでなくなったら閉じる。
-  // - popstate（ブラウザバック / UIからの requestClose による back）は常に判定する
-  // - 通常のページ遷移では、shallow でないときだけ閉じる
-  //   （shallow は別ダイアログの push / replace なので、このダイアログは閉じない）
-  afterNavigate((navigate) => {
-    if (navigate.type === "enter") return;
-
-    const isPopstate = navigate.type === "popstate";
-    const isRealNavigation = !navigate.shallow && !isPopstate;
-    if (!isPopstate && !isRealNavigation) return;
-
-    const isDialog = page.state?.dialogOpen?.id === id;
-    if (!isDialog && $dialogOpen) {
-      untrack(() => closeDialog());
+  // 履歴 → 外部 open ストア
+  let wasOpen = false;
+  $effect(() => {
+    if (!open) return;
+    if (isOpen) {
+      wasOpen = true;
+      if (!$open) $open = true;
+      return;
+    }
+    if (wasOpen) {
+      wasOpen = false;
+      if ($open) $open = false;
     }
   });
+
+  function onKeydown(event: KeyboardEvent) {
+    if (event.key !== "Escape" || !isOpen) return;
+    event.preventDefault();
+    requestClose();
+  }
 </script>
+
+<svelte:window onkeydown={onKeydown} />
 
 <!--Dialog.svelte-->
 
-{#if $dialogOpen}
-  <div use:melt={$portalled}>
+{#if isOpen}
+  <div use:portal class="fixed inset-0" style:z-index={zIndex}>
     <!-- オーバーレイ -->
-    <div
-      use:melt={$overlay}
+    <button
+      type="button"
+      aria-label="close"
       class="fixed inset-0 bg-black/50"
-      style:z-index={zIndex}
+      onclick={() => closeOnOutsideClick && requestClose()}
       transition:fade={{ duration: 150 }}
-    ></div>
+    ></button>
 
     <!-- ダイアログコンテンツ -->
     <div
-      use:melt={$content}
+      role="dialog"
+      aria-modal="true"
       class={[
         "fixed left-1/2 top-1/2 max-h-[90vh] w-[calc(min(96vw,720px))] -translate-x-1/2 -translate-y-1/2 rounded-xl bg-neutral-900 p-2 sm:p-6 shadow-lg overflow-hidden flex flex-col",
         contentClass,
@@ -183,19 +94,19 @@
       style:z-index={zIndex}
     >
       <!-- ヘッダー -->
-      <h2 use:melt={$title} class="m-0 text-lg font-medium">
+      <h2 class="m-0 text-lg font-medium">
         {dialogTitle}
       </h2>
 
       <!-- メインコンテンツ -->
-      <div class="flex-1 overflow-auto" bind:this={scrollContainer}>
+      <div class="flex-1 overflow-auto">
         {@render main?.()}
       </div>
 
       <!-- フッター -->
       <div class="mt-4 flex justify-end gap-4">
         <button
-          use:melt={$close}
+          onclick={requestClose}
           class="inline-flex h-8 items-center justify-center rounded-sm
                  bg-zinc-100 px-4 font-medium leading-none text-zinc-600"
         >
@@ -203,8 +114,9 @@
         </button>
       </div>
 
-      <!-- 閉じるボタン --><CloseButton
-        useMelt={$close}
+      <!-- 閉じるボタン -->
+      <CloseButton
+        onclick={requestClose}
         zIndex={zIndex + 1}
         ariaLabel="close"
       />

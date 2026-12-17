@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { createDialog, melt } from "@melt-ui/svelte";
   import {
     ChevronLeft,
     ChevronRight,
@@ -12,6 +11,7 @@
   import { afterNavigate } from "$app/navigation";
   import { untrack } from "svelte";
   import { createHistoryDialog } from "#lib/func/historyDialog.ts";
+  import { portal } from "#lib/func/portal.ts";
   import CloseButton from "./CloseButton.svelte";
 
   interface Props { modalOpen: boolean; images?: string[]; currentIndex?: number }
@@ -41,25 +41,8 @@
   let currentImageType = $derived(displayImages[displayIndex]?.type ?? "image");
 
   const dialog = createHistoryDialog(DIALOG_ID);
-
-  // 閉じる要求が進行中かどうか（戻る連打で二重に history.back しない）
-  let closing = false;
-
-  // ダイアログ作成
-  const { elements, states } = createDialog({
-    forceVisible: true,
-    onOpenChange: ({ curr, next }) => {
-      // melt-ui 起点の閉じる操作（Esc・外側クリック・$close）は
-      // 履歴を戻す形に変換する。履歴が戻るまで開いたままにする。
-      if (!next && dialog.isCurrent()) {
-        requestClose();
-        return curr;
-      }
-      return next;
-    },
-  });
-  const { overlay, content, close, portalled } = elements;
-  const { open: dialogOpen } = states;
+  // 開閉の正は履歴（page.state）
+  const isDialogOpen = $derived(dialog.isOpen());
 
   // 画像フィルタリング：表示可能な画像のみを抽出
   async function filterValidImages(imageUrls: string[]): Promise<MediaItem[]> {
@@ -116,7 +99,6 @@
 
     return {
       dialogOpen: {
-        id: DIALOG_ID,
         mediaView: {
           imageUrls: displayImages.map((img) => img.url),
           originalIndices: displayImages.map((img) => img.originalIndex),
@@ -137,97 +119,77 @@
 
   // 実際のページ遷移が起きたら、進行中のオープンを取り消す
   // （画像の種類判定を待っている間に別ページへ移動した場合の取りこぼし防止）
-  // あわせて、履歴がこの画像モーダルのエントリでなくなったら閉じる。
   afterNavigate((navigate) => {
     if (navigate.type === "enter") return;
-
-    const isPopstate = navigate.type === "popstate";
     const sameUrl = navigate.from?.url.href === navigate.to?.url.href;
-    const isRealNavigation = !navigate.shallow && !isPopstate;
-
-    // ページ遷移・別ページへの戻る/進むでは、進行中のオープンを取り消す
-    if (!navigate.shallow && !(isPopstate && sameUrl)) {
-      openToken++;
-    }
-
-    // ブラウザバック/UIからのクローズ/popstate で mediaView が無くなったら閉じる
-    if (isPopstate || isRealNavigation) {
-      const hasMediaView =
-        (page.state?.dialogOpen?.mediaView?.imageUrls?.length ?? 0) > 0;
-      if (!hasMediaView && $dialogOpen) {
-        untrack(() => closeDialog());
-      }
-    }
+    if (navigate.shallow || (navigate.type === "popstate" && sameUrl)) return;
+    openToken++;
   });
 
-  // ダイアログを開く処理
-  async function openDialog(imageUrls: string[], targetIndex: number = 0) {
+  // 画像を読み込んで表示状態に反映する（古い非同期処理は token で破棄）
+  async function loadImages(
+    imageUrls: string[],
+    targetIndex: number,
+    originalIndices?: number[],
+  ): Promise<number | null> {
     const token = ++openToken;
     const items = await filterValidImages(imageUrls);
 
-    if (token !== openToken || items.length === 0) return;
+    if (token !== openToken || items.length === 0) return null;
+
+    // 履歴から復元した場合は元の画像配列でのインデックスを引き継ぐ
+    if (originalIndices) {
+      items.forEach((item, i) => {
+        if (typeof originalIndices[i] === "number") {
+          item.originalIndex = originalIndices[i];
+        }
+      });
+    }
 
     displayImages = items;
     displayIndex = findDisplayIndex(targetIndex);
     currentIndex = getOriginalIndex();
     resetView();
-    closing = false;
+    return token;
+  }
+
+  // 外部（画像クリック等）からのオープン要求
+  async function openDialog(imageUrls: string[], targetIndex: number = 0) {
+    const token = await loadImages(imageUrls, targetIndex);
+    if (token === null) return;
 
     const dialogState = createDialogState();
     const mediaViewState = dialogState.dialogOpen?.mediaView;
     if (mediaViewState) {
+      // この内容で開いたので、履歴同期 effect での再読み込みは不要
       loadedSignature = mediaViewSignature(mediaViewState);
     }
-    // 既にこのダイアログの履歴エントリ上にいる場合は push せず置き換える
     await dialog.open(dialogState);
 
     // 開いている間に閉じられた / 別の遷移が起きた場合は、積んだ履歴を戻す
     if (token !== openToken) {
-      requestClose();
-      return;
+      dialog.requestClose();
     }
-  }
-
-  // ダイアログを閉じる処理
-  function closeDialog() {
-    $dialogOpen = false;
-    modalOpen = false;
-    // 進行中のオープンを取り消し、次回に備えて読み込み済み状態をリセットする
-    openToken++;
-    loadedSignature = "";
   }
 
   // UI（閉じるボタン・画像外クリック・Esc）からの閉じる要求
   function requestClose() {
-    if (closing) return;
-
-    // 進行中のオープンがあれば取り消す
+    // 画像読み込み中なら取り消す
     openToken++;
-
-    if (dialog.requestClose()) {
-      closing = true;
-      // 何らかの理由で履歴が戻らなかった場合に備えてロックを解除する
-      setTimeout(() => (closing = false), 1000);
-      return;
-    }
-
-    closeDialog();
+    dialog.requestClose();
   }
 
   // 外部からの開く要求の処理
   $effect(() => {
     if (modalOpen && images.length > 0) {
       untrack(() => {
-        openDialog(images, currentIndex);
         modalOpen = false;
+        openDialog(images, currentIndex);
       });
     }
   });
 
-  // 履歴（page.state）を開閉の正とする。
-  // 復元・ブラウザバック・進む・UIからのオープンをすべてここで同期する。
-  // 閉じる判定は afterNavigate 側で行う（別ダイアログが上に積まれた場合に
-  // 閉じてしまわないようにするため）。
+  // 履歴（page.state）の内容を表示へ反映（戻る/進む）
   $effect(() => {
     const mediaViewState = page.state?.dialogOpen?.mediaView as
       | MediaViewState
@@ -235,27 +197,33 @@
 
     if (!mediaViewState?.imageUrls?.length) return;
 
-    // 履歴側の内容が変わったときだけ画像を読み込む
     const signature = mediaViewSignature(mediaViewState);
-    if (signature !== loadedSignature) {
-      loadedSignature = signature;
-      untrack(() =>
-        openDialog(mediaViewState.imageUrls, mediaViewState.currentIndex ?? 0),
+    if (signature === loadedSignature) return;
+    loadedSignature = signature;
+    untrack(() => {
+      loadImages(
+        mediaViewState.imageUrls,
+        mediaViewState.currentIndex ?? 0,
+        mediaViewState.originalIndices,
       );
-    }
-
-    // 画像の準備ができていれば表示する
-    if (displayImages.length > 0) {
-      $dialogOpen = true;
-    }
+    });
   });
 
   // 閉じたあとの後始末
+  let wasOpen = false;
   $effect(() => {
-    if ($dialogOpen) return;
+    if (isDialogOpen) {
+      wasOpen = true;
+      return;
+    }
+    if (!wasOpen) return;
+    wasOpen = false;
+    openToken++;
     modalOpen = false;
     loadingStatus = "loading";
-    closing = false;
+    loadedSignature = "";
+    displayImages = [];
+    displayIndex = 0;
   });
 
   // ズーム・パン状態
@@ -611,7 +579,7 @@
 
   // キーボード操作
   $effect(() => {
-    if (!$dialogOpen) return;
+    if (!isDialogOpen) return;
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.ctrlKey || event.metaKey || event.altKey) return;
@@ -676,16 +644,15 @@
   );
 </script>
 
-{#if $dialogOpen && displayImages.length > 0}
-  <div use:melt={$portalled} class="fixed inset-0 z-[999]">
+{#if isDialogOpen && displayImages.length > 0}
+  <div use:portal class="fixed inset-0 z-[999]">
     <!-- オーバーレイ -->
     <div
-      use:melt={$overlay}
       class="fixed inset-0 bg-black/50"
       transition:fade={{ duration: 150 }}
     ></div>
 
-    <div use:melt={$content}>
+    <div role="dialog" aria-modal="true">
       <!-- 画像表示エリア（ピンチ・ホイールで拡大縮小、ドラッグで移動） -->
       <div
         bind:this={viewportEl}
@@ -786,7 +753,7 @@
     </div>
 
     <!-- 閉じるボタン -->
-    <CloseButton useMelt={$close} ariaLabel="close" zIndex={1000} />
+    <CloseButton onclick={requestClose} ariaLabel="close" zIndex={1000} />
 
     <!-- 画像カウンター -->
     <div

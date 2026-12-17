@@ -2,44 +2,76 @@ import { goto } from "$app/navigation";
 import { page } from "$app/state";
 
 /**
- * 履歴（page.state）を唯一の正とするダイアログ開閉ヘルパー。
+ * ダイアログの開閉をブラウザ履歴に紐づけるヘルパー。
  *
- * - 開くとき: まだそのダイアログの履歴エントリに居なければ shallow な
- *   履歴エントリを積む。既に居る場合は push せず置き換える。
- * - 閉じるとき: 積んだ履歴エントリを1つ戻す。実際の表示のクローズは
- *   page.state を監視している側で行う。
+ * page.state.dialogOpen.stack が開いているダイアログ ID の一覧で、
+ * これが開閉状態の唯一の正となる。
+ * - 開く: まだ積まれていなければ shallow な履歴エントリを1つ積む
+ * - 閉じる: 積んだ履歴エントリを history.back() で1つ消費する
  *
- * これにより「UIで閉じたのに履歴が残る」「戻る1回で閉じない」といった
- * 履歴と表示のズレを防ぐ。
+ * ネストしたダイアログはスタックに積まれるので、上のダイアログを閉じても
+ * 下のダイアログは開いたままになり、戻る1回で必ず直近の1つだけが閉じる。
  */
 export function createHistoryDialog(id: string | (() => string)) {
   const getId = typeof id === "function" ? id : () => id;
-  const isCurrent = () => page.state?.dialogOpen?.id === getId();
+
+  // 連続操作で履歴を二重に積む/戻すのを防ぐ
+  let opening = false;
+  let closing = false;
+
+  const stack = () => page.state?.dialogOpen?.stack ?? [];
+
+  /** このダイアログが開いているか（page.state を直接読むので shallow popstate にも反応する） */
+  const isOpen = () => stack().includes(getId());
+
+  /** このダイアログが一番上（直近に開かれた）か */
+  const isTop = () => stack().at(-1) === getId();
 
   async function open(state: App.PageState = {}) {
-    await goto("", {
-      shallow: true,
-      // 既にこのダイアログの履歴エントリ上なら push せず置き換える
-      replaceState: isCurrent(),
-      state: {
-        ...state,
-        dialogOpen: {
-          ...state.dialogOpen,
-          id: getId(),
+    if (opening) return;
+    if (closing && isOpen()) return;
+    closing = false;
+
+    const current = stack();
+    const already = current.includes(getId());
+    // 既に別のダイアログの下にある場合は触らない
+    if (already && !isTop()) return;
+
+    opening = true;
+    try {
+      const next = already ? current : [...current, getId()];
+      await goto(page.url.href, {
+        shallow: true,
+        replace: already,
+        persistState: true,
+        state: {
+          ...page.state,
+          ...state,
+          dialogOpen: {
+            ...page.state?.dialogOpen,
+            ...state.dialogOpen,
+            stack: next,
+          },
         },
-      },
-    });
+      });
+    } finally {
+      opening = false;
+    }
   }
 
   /**
    * このダイアログの履歴エントリを消費する。
-   * @returns 履歴を戻した場合は true（戻す先が無い場合は false）
+   * @returns 履歴を戻した場合は true（自分が一番上でない場合は false）
    */
   function requestClose(): boolean {
-    if (!isCurrent()) return false;
+    if (closing || !isTop()) return false;
+
+    closing = true;
     history.back();
+    // 何らかの理由で履歴が戻らなかった場合に備えてロックを解除する
+    setTimeout(() => (closing = false), 1000);
     return true;
   }
 
-  return { isCurrent, open, requestClose };
+  return { isOpen, open, requestClose };
 }

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { t as _ } from "@konemono/svelte5-i18n";
-  import { createDialog, melt } from "@melt-ui/svelte";
+  import { untrack } from "svelte";
   import type { Writable } from "svelte/store";
   import { fade } from "svelte/transition";
   import * as Nostr from "nostr-typedef";
@@ -12,10 +12,8 @@
   import * as nip19 from "nostr-tools/nip19";
   import type { QueryKey } from "@tanstack/svelte-query";
   import { formatToEventPacket, generateResultMessage } from "#lib/func/util.ts";
-  import { afterNavigate } from "$app/navigation";
-  import { page } from "$app/state";
-  import { tick, untrack } from "svelte";
   import { createHistoryDialog } from "#lib/func/historyDialog.ts";
+  import { portal } from "#lib/func/portal.ts";
   import { lumiSetting } from "#lib/stores/globalRunes.svelte.ts";
   import { safePublishEvent } from "#lib/func/publishError.ts";
   import CloseButton from "#lib/components/Elements/CloseButton.svelte";
@@ -35,105 +33,57 @@
 
   const id = "editChannelList";
   const dialog = createHistoryDialog(id);
-  // 閉じる要求が進行中かどうか（戻る連打で二重に history.back しない）
-  let closing = false;
-  // 開く要求の世代管理（開いている途中で閉じられた場合は開き直さない）
-  let openToken = 0;
-
-  const {
-    elements: {
-      trigger,
-      overlay,
-      content,
-      title,
-      description,
-      close,
-      portalled,
-    },
-    states: { open: dialogOpen },
-  } = createDialog({
-    forceVisible: true,
-    closeOnOutsideClick: false,
-    onOpenChange: ({ curr, next }) => {
-      // melt-ui 起点の閉じる操作（Esc・$close）は履歴を戻す形に変換する
-      if (!next && dialog.isCurrent()) {
-        requestClose();
-        return curr;
-      }
-      return next;
-    },
-  });
+  const isOpen = $derived(dialog.isOpen());
   let includeHeyaId = $state(false);
 
-  // 履歴が戻って、このダイアログのエントリでなくなったら閉じる
-  afterNavigate((navigate) => {
-    if (navigate.type === "enter") return;
-
-    const isPopstate = navigate.type === "popstate";
-    const isRealNavigation = !navigate.shallow && !isPopstate;
-    if (!isPopstate && !isRealNavigation) return;
-
-    if (page.state?.dialogOpen?.id !== id && $dialogOpen) {
-      untrack(() => closeDialog());
-    }
-  });
-
-  const closeDialog = () => {
-    closing = false;
-    openToken++;
-    $dialogOpen = false;
-  };
-
-  // UI（×・Esc・$close）からの閉じる要求
+  // UI（×・Esc）からの閉じる要求
   const requestClose = () => {
-    if (closing) return;
-
-    // 進行中のオープンがあれば取り消す
-    openToken++;
-
-    if (dialog.requestClose()) {
-      closing = true;
-      // 何らかの理由で履歴が戻らなかった場合に備えてロックを解除する
-      setTimeout(() => (closing = false), 1000);
-      return;
-    }
-
-    closeDialog();
+    dialog.requestClose();
   };
+
+  function onKeydown(event: KeyboardEvent) {
+    if (event.key !== "Escape" || !isOpen) return;
+    event.preventDefault();
+    requestClose();
+  }
 
   // 外部（メニュー等）からのオープン要求
   $effect(() => {
-    return editChannelListOpen.subscribe(async (value) => {
-      if (!value) return;
+    return editChannelListOpen.subscribe((value) => {
+      untrack(() => {
+        if (value) {
+          dialog.open();
+        } else if (dialog.isOpen()) {
+          dialog.requestClose();
+        }
+      });
+    });
+  });
 
-      const token = ++openToken;
-      await dialog.open();
+  // 履歴から閉じられたら外部 store も閉じる
+  let wasOpen = false;
+  $effect(() => {
+    if (isOpen) {
+      wasOpen = true;
+      return;
+    }
+    if (!wasOpen) return;
+    wasOpen = false;
+    if ($editChannelListOpen) $editChannelListOpen = false;
+  });
 
-      // 開いている間に閉じられた / 別の遷移が起きた場合は、積んだ履歴を戻す
-      if (token !== openToken) {
-        dialog.requestClose();
-        return;
-      }
-
-      if (!dialog.isCurrent()) return;
-      $dialogOpen = true;
-
-      // 最新の10005を取得する
+  // 開いたら最新の10005を取得する
+  $effect(() => {
+    if (!isOpen) return;
+    untrack(async () => {
       $nowProgress = true;
-      console.log(heyaId);
-      kind10005 = await getNewestData();
-
-      $nowProgress = false;
-      // heyaIDが入ってるか確認
-      if (
-        kind10005 &&
-        kind10005.tags.find((tag) => tag[0] === "e" && tag[1] === heyaId)
-      ) {
-        console.log("含まれているので削除する？");
-        includeHeyaId = true;
-      } else {
-        console.log("含まれていないので追加する？");
-        includeHeyaId = false;
+      try {
+        kind10005 = await getNewestData();
+        includeHeyaId = !!kind10005?.tags.find(
+          (tag) => tag[0] === "e" && tag[1] === heyaId,
+        );
+      } finally {
+        $nowProgress = false;
       }
     });
   });
@@ -237,29 +187,26 @@
       $nowProgress = false;
     }
   }
-  dialogOpen.subscribe((value) => {
-    if (!value) {
-      $editChannelListOpen = false;
-    }
-  });
 </script>
 
-{#if $dialogOpen}
-  <div class="" use:melt={$portalled}>
+<svelte:window onkeydown={onKeydown} />
+
+{#if isOpen}
+  <div use:portal>
     <div
-      use:melt={$overlay}
       class={`fixed inset-0 bg-black/50`}
       style={`z-index:10`}
       transition:fade={{ duration: 150 }}
     ></div>
     <div
+      role="dialog"
+      aria-modal="true"
       class={`fixed left-1/2 top-1/2 max-h-[90vh] w-[calc(min(96vw,720px))] 
               -translate-x-1/2 -translate-y-1/2 rounded-xl bg-neutral-900
               p-2 sm:p-6 shadow-lg overflow-hidden grid grid-rows-[auto_1fr_auto]`}
       style={`z-index:10`}
-      use:melt={$content}
     >
-      <h2 use:melt={$title} class="m-0 text-lg font-medium">
+      <h2 class="m-0 text-lg font-medium">
         {$_("channel.menu.edit")}
       </h2>
 
@@ -387,7 +334,7 @@
 
       <div class="mt-4 flex justify-end gap-4">
         <button
-          use:melt={$close}
+          onclick={requestClose}
           class="inline-flex h-8 items-center justify-center rounded-sm
                       bg-zinc-100 px-4 font-medium leading-none text-zinc-600 hover:bg-zinc-200"
         >
@@ -395,7 +342,7 @@
         </button>
       </div>
 
-      <CloseButton useMelt={$close} ariaLabel="close" />
+      <CloseButton onclick={requestClose} ariaLabel="close" />
     </div>
   </div>
 {/if}

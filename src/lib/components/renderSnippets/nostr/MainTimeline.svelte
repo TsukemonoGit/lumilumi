@@ -1,5 +1,7 @@
 <script lang="ts">
   import { onDestroy, untrack, type Snippet } from "svelte";
+  import { goto } from "$app/navigation";
+  import { page } from "$app/state";
   import { pipe } from "rxjs";
   import { now, type EventPacket } from "rx-nostr";
   import { createUniq } from "rx-nostr";
@@ -298,7 +300,15 @@
       typeof window !== "undefined"
         ? new URLSearchParams(window.location.search)
         : null;
-    const savedViewIndex = urlParams?.get("idx");
+    // 表示位置は page.state に保存している（リロード時も persistState で復元）。
+    // 古い共有リンク等のために ?idx もフォールバックとして読む。
+    const urlViewIndex = urlParams?.get("idx");
+    const savedViewIndex =
+      typeof page.state?.viewIndex === "number"
+        ? page.state.viewIndex
+        : urlViewIndex
+          ? parseInt(urlViewIndex, 10)
+          : undefined;
     try {
       const existingEvents: EventPacket[] | undefined =
         queryClient?.getQueryData([...queryKey, "olderData"]);
@@ -308,8 +318,11 @@
 
         const allLen = [...$data || [], ...existingEvents].length;
 
-        if (savedViewIndex && allLen > parseInt(savedViewIndex, 10) + amount) {
-          viewIndex = parseInt(savedViewIndex, 10);
+        if (
+          savedViewIndex !== undefined &&
+          allLen > savedViewIndex + amount
+        ) {
+          viewIndex = savedViewIndex;
           console.log(viewIndex);
         } else {
           updateHistoryState();
@@ -593,19 +606,20 @@
   });
 
   function updateHistoryState() {
-    if (typeof window !== "undefined") {
-      const currentUrl = new URL(window.location.href);
-      if (viewIndex === 0) {
-        currentUrl.searchParams.delete("idx");
-      } else {
-        currentUrl.searchParams.set("idx", viewIndex.toString());
-      }
-      // SvelteKitのshallow gotoでURLだけ書き換えると、履歴エントリの
-      // pageUrlと実際のURLが食い違い、画像モーダルを戻るで閉じた際に
-      // 本物のページ遷移として扱われてしまう。ネイティブのreplaceStateで
-      // 履歴の状態（SvelteKitのメタデータを含む）を保ったままURLだけ更新する。
-      history.replaceState(history.state, "", currentUrl.toString());
-    }
+    if (typeof window === "undefined") return;
+
+    // 表示位置は URL の ?idx ではなく履歴エントリの page.state に保存する。
+    // URL（検索クエリ）を shallow goto で書き換えると、SvelteKit が履歴の
+    // pageUrl に書き換え前の URL を保存してしまい、画像モーダル等を
+    // 戻る/進むしたときに「別ページへの遷移」と誤判定される。
+    // URL を変えず state だけを replace すれば、その食い違いが起きない。
+    // persistState によりリロード後も表示位置が復元される。
+    goto(page.url.href, {
+      shallow: true,
+      replace: true,
+      state: { ...page.state, viewIndex },
+      persistState: true,
+    });
   }
 
   $effect(() => {

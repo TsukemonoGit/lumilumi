@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { createDialog, melt } from "@melt-ui/svelte";
   import { Users } from "@lucide/svelte";
   import { fade } from "svelte/transition";
   import { t as _ } from "@konemono/svelte5-i18n";
@@ -14,10 +13,8 @@
 
   import { formatToEventPacket, generateResultMessage } from "#lib/func/util.ts";
   import type { EventPacket } from "rx-nostr";
-  import { afterNavigate } from "$app/navigation";
-  import { page } from "$app/state";
-  import { untrack } from "svelte";
   import { createHistoryDialog } from "#lib/func/historyDialog.ts";
+  import { portal } from "#lib/func/portal.ts";
   import { safePublishEvent } from "#lib/func/publishError.ts";
   import CloseButton from "#lib/components/Elements/CloseButton.svelte";
   import { addToast } from "#lib/components/Elements/Toast.svelte";
@@ -33,38 +30,16 @@
 
   const pushstateID = "createList";
   const dialog = createHistoryDialog(pushstateID);
-  // 閉じる要求が進行中かどうか（戻る連打で二重に history.back しない）
-  let closing = false;
-  // 開く要求の世代管理（開いている途中で閉じられた場合は開き直さない）
-  let openToken = 0;
+  const isOpen = $derived(dialog.isOpen());
 
-  const handleClickCreate = async () => {
-    const token = ++openToken;
-    await dialog.open();
-
-    // 開いている間に閉じられた / 別の遷移が起きた場合は、積んだ履歴を戻す
-    if (token !== openToken) {
-      dialog.requestClose();
-      return;
-    }
-
-    if (dialog.isCurrent()) {
-      $dialogOpen = true;
-    }
+  const handleClickCreate = () => {
+    // 毎回フォームを初期状態で開く
+    listTitle = "";
+    listDescription = "";
+    listImage = "";
+    error = "";
+    dialog.open();
   };
-
-  // 履歴が戻って、このダイアログのエントリでなくなったら閉じる
-  afterNavigate((navigate) => {
-    if (navigate.type === "enter") return;
-
-    const isPopstate = navigate.type === "popstate";
-    const isRealNavigation = !navigate.shallow && !isPopstate;
-    if (!isPopstate && !isRealNavigation) return;
-
-    if (page.state?.dialogOpen?.id !== pushstateID && $dialogOpen) {
-      untrack(() => closeDialog());
-    }
-  });
 
   // チャンネル作成処理
   const createList = async () => {
@@ -132,61 +107,19 @@
     }
   };
 
-  const {
-    elements: {
-      trigger,
-      overlay,
-      content,
-      title,
-      description,
-      close,
-      portalled,
-    },
-    states: { open: dialogOpen },
-  } = createDialog({
-    forceVisible: true,
-    closeOnOutsideClick: false,
-    onOpenChange: ({ curr, next }) => {
-      // melt-ui 起点の閉じる操作（Esc・$close）は履歴を戻す形に変換する
-      if (!next && dialog.isCurrent()) {
-        requestClose();
-        return curr;
-      }
-      return next;
-    },
-  });
-
-  const closeDialog = () => {
-    // フォームをリセット
-    listTitle = "";
-    listDescription = "";
-    listImage = "";
-
-    error = "";
-    closing = false;
-    openToken++;
-
-    // ダイアログを閉じる
-    $dialogOpen = false;
-  };
-
-  // UI（キャンセル・×・Esc・$close）からの閉じる要求
+  // UI（キャンセル・×・Esc）からの閉じる要求
   const requestClose = () => {
-    if (closing) return;
-
-    // 進行中のオープンがあれば取り消す
-    openToken++;
-
-    if (dialog.requestClose()) {
-      closing = true;
-      // 何らかの理由で履歴が戻らなかった場合に備えてロックを解除する
-      setTimeout(() => (closing = false), 1000);
-      return;
-    }
-
-    closeDialog();
+    dialog.requestClose();
   };
+
+  function onKeydown(event: KeyboardEvent) {
+    if (event.key !== "Escape" || !isOpen) return;
+    event.preventDefault();
+    requestClose();
+  }
 </script>
+
+<svelte:window onkeydown={onKeydown} />
 
 <button
   onclick={handleClickCreate}
@@ -195,22 +128,22 @@
   <Users class="mr-1" />Create New List
 </button>
 
-{#if $dialogOpen}
-  <div class="" use:melt={$portalled}>
+{#if isOpen}
+  <div use:portal>
     <div
-      use:melt={$overlay}
       class={`fixed inset-0 bg-black/50`}
       style={`z-index:10`}
       transition:fade={{ duration: 150 }}
     ></div>
     <div
+      role="dialog"
+      aria-modal="true"
       class={`fixed left-1/2 top-1/2 max-h-[90vh] w-[calc(min(96vw,720px))]
                -translate-x-1/2 -translate-y-1/2 rounded-xl bg-neutral-900
                p-2 sm:p-6 shadow-lg overflow-hidden grid grid-rows-[auto_1fr_auto]`}
       style={`z-index:10`}
-      use:melt={$content}
     >
-      <h2 use:melt={$title} class="m-0 text-lg font-medium mb-4">
+      <h2 class="m-0 text-lg font-medium mb-4">
         {$_("list.create.title")}
       </h2>
 
@@ -296,7 +229,7 @@
         </button>
       </div>
 
-      <CloseButton useMelt={$close} ariaLabel="close" onclick={requestClose} />
+      <CloseButton ariaLabel="close" onclick={requestClose} />
     </div>
   </div>
 {/if}

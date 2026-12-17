@@ -11,7 +11,8 @@ declare global {
 
     interface PageState {
       dialogOpen?: {
-        id: string;
+        /** 開いているダイアログの ID スタック（末尾が最前面） */
+        stack?: string[];
         mediaView?: {
           imageUrls: string[];
           originalIndices: number[];
