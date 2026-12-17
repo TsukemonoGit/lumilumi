@@ -11,7 +11,10 @@ declare global {
 
     interface PageState {
       dialogOpen?: {
-        id: string;
+        /** 開いているダイアログの ID スタック（末尾が最前面） */
+        stack?: string[];
+        /** 共通モーダルの表示内容をキャッシュから引くためのキー */
+        modalKey?: string;
         mediaView?: {
           imageUrls: string[];
           originalIndices: number[];
@@ -19,6 +22,8 @@ declare global {
         };
       };
       viewIndex?: number;
+      /** タイムラインごとの表示位置（クエリキー単位） */
+      timelineView?: Record<string, number>;
     }
   }
   /// <reference types="svelte" />

@@ -12,7 +12,7 @@
   import type Nostr from "nostr-typedef";
   import { now, type EventPacket } from "rx-nostr";
   import { createUniq } from "rx-nostr";
-  import { onDestroy, onMount } from "svelte";
+  import { onDestroy, onMount, untrack } from "svelte";
   import { writable, type Writable } from "svelte/store";
   import { pipe } from "rxjs";
 
@@ -25,6 +25,14 @@
   import Metadata from "#lib/components/renderSnippets/nostr/Metadata.svelte";
   import { usePromiseReq } from "#lib/func/nostr.ts";
   import { displayEvents, lumiSetting } from "#lib/stores/globalRunes.svelte.ts";
+  import {
+    getTimelineViewIndex,
+    saveTimelineViewIndex,
+  } from "#lib/func/timelineViewState.ts";
+  import {
+    clampViewIndexToAvailable,
+    getInitialNotificationLimit,
+  } from "./notificationListLogic.ts";
 
   // Constants
   const SLIDE_AMOUNT = 40; // Amount to slide when navigating
@@ -55,10 +63,25 @@
     children,
   }: Props = $props();
 
+  const viewStateKey = $derived(JSON.stringify(queryKey));
+  const restoredViewIndex = untrack(() =>
+    getTimelineViewIndex(JSON.stringify(queryKey)),
+  );
+  if (restoredViewIndex !== undefined) {
+    viewIndex = restoredViewIndex;
+  }
+
+  function persistViewIndex() {
+    saveTimelineViewIndex(viewStateKey, viewIndex);
+  }
+
   // State
   let untilTime: number;
   let allUniqueNotifi: Nostr.Event[] = $state([]);
   let isOnMount = false;
+  // 復元した表示位置の範囲外チェックは初回取得の完了後に一度だけ行う。
+  // 取得途中やフィルタ切替で一時的に件数が減ったときに位置を失わないため。
+  let shouldClampViewIndex = false;
 
   // Create unique events filter
   const keyFn = (packet: EventPacket): string => packet.event.id;
@@ -131,6 +154,15 @@
       .filter(eventFilter)
       .filter((event) => event.created_at <= now() + 10); // Filter out future events with small tolerance
 
+    if (shouldClampViewIndex) {
+      shouldClampViewIndex = false;
+      viewIndex = clampViewIndexToAvailable(
+        viewIndex,
+        allUniqueNotifi.length,
+        amount,
+      );
+    }
+
     // Update display events
     displayEvents.set(allUniqueNotifi.slice(viewIndex, viewIndex + amount));
 
@@ -173,12 +205,22 @@
       // Wait for relay connections
       await waitForRelayReady({ maxWaitTime: 5000 }); // 最大5秒待つ
 
+      // リロードで表示位置を復元する場合は、その範囲まで届く件数を取得する。
+      // limit 未設定のキャッシュ経路は既存の取得範囲を変えない。
+      const initialFilters = filters.map((filter) => ({
+        ...filter,
+        limit: getInitialNotificationLimit(filter.limit, viewIndex, amount),
+      }));
+
       // Load initial events
-      const olderEvents = await usePromiseReq({ filters, operator }, undefined);
+      const olderEvents = await usePromiseReq(
+        { filters: initialFilters, operator },
+        undefined,
+      );
 
       if (olderEvents.length > 0) {
-        const limitedOlderEvents = filters[0].limit
-          ? olderEvents.slice(0, filters[0].limit)
+        const limitedOlderEvents = initialFilters[0].limit
+          ? olderEvents.slice(0, initialFilters[0].limit)
           : olderEvents;
 
         // Update query data with fetched events
@@ -189,6 +231,9 @@
     } finally {
       $nowProgress = false;
       isOnMount = false;
+      // 初回取得が終わった時点で、復元位置が実件数の範囲内か一度だけ確認する
+      shouldClampViewIndex = true;
+      updateViewNotifi();
     }
   }
 
@@ -233,6 +278,7 @@
     // Only advance if we have enough events to display
     if (allUniqueNotifi?.length >= viewIndex + amount - 10) {
       viewIndex += SLIDE_AMOUNT;
+      persistViewIndex();
       updateViewNotifi();
     }
   }
@@ -244,6 +290,7 @@
 
       // Update view index
       viewIndex = Math.max(viewIndex - SLIDE_AMOUNT, 0);
+      persistViewIndex();
 
       // Update view after a slight delay to allow for smooth scrolling
       setTimeout(() => {
@@ -254,6 +301,7 @@
 
   function handleScrollToTop() {
     viewIndex = 0;
+    persistViewIndex();
     updateViewNotifi();
   }
 </script>

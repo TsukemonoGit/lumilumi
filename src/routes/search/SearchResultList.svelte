@@ -37,6 +37,10 @@
     sliceVisibleEvents,
     toFilteredEvents,
   } from "./searchResultLogic";
+  import {
+    getTimelineViewIndex,
+    saveTimelineViewIndex,
+  } from "#lib/func/timelineViewState.ts";
 
   const sift = 40; //スライドする量
 
@@ -60,7 +64,7 @@
   let {
     queryKey,
     filters,
-    viewIndex,
+    viewIndex: initialViewIndex,
     amount,
     req,
     relays = undefined,
@@ -71,6 +75,19 @@
     nodata,
     children,
   }: Props = $props();
+
+  const viewStateKey = $derived(JSON.stringify([queryKey, filters]));
+  let viewIndex = $state(
+    untrack(
+      () =>
+        getTimelineViewIndex(JSON.stringify([queryKey, filters])) ??
+        initialViewIndex,
+    ),
+  );
+
+  function persistViewIndex() {
+    saveTimelineViewIndex(viewStateKey, viewIndex);
+  }
 
   let allUniqueEvents: Nostr.Event[] = [];
   let loadedEventCount = $state(0);
@@ -169,15 +186,17 @@
     $nowProgress = true;
 
     try {
+      const initialLoad = Math.max(fetchAmount, viewIndex + amount);
       const newFilters = $state.snapshot(
         filters.map((filter: Nostr.Filter) => ({
           ...filter,
           until: filter.until === undefined ? now() - 15 * 60 : filter.until,
+          limit: Math.max(filter.limit ?? 0, initialLoad),
         })),
       );
       await waitForRelayReady({ maxWaitTime: 5000 }); // 最大5秒待つ
       const older = await firstLoadOlderEvents(
-        fetchAmount,
+        initialLoad,
         newFilters,
         operator,
         relays,
@@ -272,12 +291,14 @@
     // 追加取得が0件のときに40進めて一覧が10件に減る、という挙動を防ぐ。
     const allEvents = collectAllEvents();
     viewIndex = getNextViewIndex(allEvents.length, viewIndex, amount, sift);
+    persistViewIndex();
     updateNow();
   };
 
   const handlePrev = () => {
     if (viewIndex > 0) {
       viewIndex = Math.max(viewIndex - sift, 0);
+      persistViewIndex();
     }
     updateNow();
   };
@@ -329,6 +350,7 @@
 
   function handleClickTop() {
     viewIndex = 0;
+    persistViewIndex();
     updateNow();
   }
 

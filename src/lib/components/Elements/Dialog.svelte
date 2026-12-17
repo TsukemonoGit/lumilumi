@@ -1,10 +1,10 @@
 <script lang="ts">
-  import { createDialog, melt } from "@melt-ui/svelte";
-  import { tick, untrack, type Snippet } from "svelte";
+  import { untrack, type Snippet } from "svelte";
   import { fade } from "svelte/transition";
   import type { Writable } from "svelte/store";
-  import { goto } from "$app/navigation";
-  import { popStack } from "#lib/stores/stores.ts";
+  import { createHistoryDialog } from "#lib/func/historyDialog.ts";
+  import { portal } from "#lib/func/portal.ts";
+  import { focusTrap } from "#lib/func/focusTrap.ts";
   import CloseButton from "./CloseButton.svelte";
 
   interface Props {
@@ -27,91 +27,68 @@
     closeOnOutsideClick = true,
   }: Props = $props();
 
-  let scrollContainer: HTMLDivElement | null = $state(null);
+  const dialog = createHistoryDialog(() => id);
+  // 開閉の正は履歴（page.state）。ここから表示状態を導出する。
+  const isOpen = $derived(dialog.isOpen());
 
-  const {
-    elements: { overlay, content, title, close, portalled },
-    states: { open: dialogOpen },
-  } = createDialog({
-    forceVisible: true,
-    //svelte-ignore state_referenced_locally
-    closeOnOutsideClick
-  });
+  function requestClose() {
+    dialog.requestClose();
+  }
 
-  const resetScrollPosition = () => {
-    /*  if (scrollContainer) {
-      scrollContainer.scrollTop = 0;
-    } */
-  };
-
-  const openDialog = () => {
-    $dialogOpen = true;
-    goto("", { shallow: true, state: { dialogOpen: { id } } });
-  };
-
-  const closeDialog = () => {
-    $dialogOpen = false;
-    popStack.update((stack) => stack.filter((entry) => entry.id !== id));
-  };
-
-  // ダイアログ開放時のスクロール位置リセット
-  $effect(() => {
-    if ($dialogOpen && scrollContainer) {
-      untrack(async () => {
-        await tick();
-        resetScrollPosition();
-      });
-    }
-  });
-
-  // 外部からのダイアログ制御
-  //初回subscribeのコールバックを無視
+  // 外部 open ストア → 履歴
   $effect(() => {
     if (!open) return;
-
-    let initial = true;
     return open.subscribe((value) => {
-      if (initial) {
-        initial = false;
-        return;
-      }
-      value ? openDialog() : closeDialog();
+      untrack(() => {
+        if (value === dialog.isOpen()) return;
+        if (value) dialog.open();
+        else dialog.requestClose();
+      });
     });
   });
 
-  // ブラウザバック処理
+  // 履歴 → 外部 open ストア
+  let wasOpen = false;
   $effect(() => {
-    const isCurrentDialog = $popStack?.[0]?.id === id;
-    if (isCurrentDialog) {
-      untrack(() => $dialogOpen = false);
+    if (!open) return;
+    if (isOpen) {
+      wasOpen = true;
+      if (!$open) $open = true;
+      return;
+    }
+    if (wasOpen) {
+      wasOpen = false;
+      if ($open) $open = false;
     }
   });
 
-  // ダイアログ状態の同期
-  $effect(() => {
-    return dialogOpen.subscribe((value) => {
-      if (!value && open) {
-        $open = false;
-      }
-    });
-  });
+  function onKeydown(event: KeyboardEvent) {
+    if (event.key !== "Escape" || !isOpen) return;
+    event.preventDefault();
+    requestClose();
+  }
 </script>
+
+<svelte:window onkeydown={onKeydown} />
 
 <!--Dialog.svelte-->
 
-{#if $dialogOpen}
-  <div use:melt={$portalled}>
+{#if isOpen}
+  <div use:portal use:focusTrap class="fixed inset-0" style:z-index={zIndex}>
     <!-- オーバーレイ -->
-    <div
-      use:melt={$overlay}
+    <button
+      type="button"
+      aria-label="close"
+      data-focus-trap-ignore
       class="fixed inset-0 bg-black/50"
-      style:z-index={zIndex}
+      onclick={() => closeOnOutsideClick && requestClose()}
       transition:fade={{ duration: 150 }}
-    ></div>
+    ></button>
 
     <!-- ダイアログコンテンツ -->
     <div
-      use:melt={$content}
+      role="dialog"
+      aria-modal="true"
       class={[
         "fixed left-1/2 top-1/2 max-h-[90vh] w-[calc(min(96vw,720px))] -translate-x-1/2 -translate-y-1/2 rounded-xl bg-neutral-900 p-2 sm:p-6 shadow-lg overflow-hidden flex flex-col",
         contentClass,
@@ -119,19 +96,19 @@
       style:z-index={zIndex}
     >
       <!-- ヘッダー -->
-      <h2 use:melt={$title} class="m-0 text-lg font-medium">
+      <h2 class="m-0 text-lg font-medium">
         {dialogTitle}
       </h2>
 
       <!-- メインコンテンツ -->
-      <div class="flex-1 overflow-auto" bind:this={scrollContainer}>
+      <div class="flex-1 overflow-auto">
         {@render main?.()}
       </div>
 
       <!-- フッター -->
       <div class="mt-4 flex justify-end gap-4">
         <button
-          use:melt={$close}
+          onclick={requestClose}
           class="inline-flex h-8 items-center justify-center rounded-sm
                  bg-zinc-100 px-4 font-medium leading-none text-zinc-600"
         >
@@ -139,8 +116,9 @@
         </button>
       </div>
 
-      <!-- 閉じるボタン --><CloseButton
-        useMelt={$close}
+      <!-- 閉じるボタン -->
+      <CloseButton
+        onclick={requestClose}
         zIndex={zIndex + 1}
         ariaLabel="close"
       />

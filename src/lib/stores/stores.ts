@@ -3,7 +3,7 @@ import {
   type QueryClientConfig,
   type QueryKey,
 } from "@tanstack/svelte-query";
-import { writable, type Writable } from "svelte/store";
+import { writable } from "svelte/store";
 import {
   type RxNostr,
   type EventPacket,
@@ -17,16 +17,6 @@ import {
 } from "#lib/types.ts";
 
 import { createTie } from "./operators";
-
-export interface Popstate {
-  id: string;
-  mediaview?: {
-    imageUrls: string[];
-    currentIndex: number;
-    originalIndices: number[];
-  };
-}
-export const popStack: Writable<Popstate[]> = writable([]);
 
 const config: QueryClientConfig = {
   defaultOptions: {

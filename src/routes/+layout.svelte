@@ -13,7 +13,6 @@
   import SetDefaultRelays from "#lib/components/renderSnippets/nostr/relay/SetDefaultRelays.svelte";
   import MediaDisplay from "#lib/components/Elements/MediaDisplay.svelte";
   import SetRepoReactions from "#lib/components/renderSnippets/nostr/SetRepoReactions.svelte";
-  import Popstate from "./Popstate.svelte";
   import Modal from "./Modal.svelte";
   import DebugPanel2 from "#lib/components/Debug/DebugPanel2.svelte";
   import AudioPlayerBar from "#lib/components/Player/AudioPlayerBar.svelte";
@@ -39,7 +38,7 @@
   import { defaultHardRelays } from "#lib/stores/relays.ts";
 
   // ユーティリティインポート
-  import { onMount, type Snippet } from "svelte";
+  import { onDestroy, onMount, type Snippet } from "svelte";
   import { browser } from '$app/env';
   import { afterNavigate } from "$app/navigation";
   import { page } from "$app/state";
@@ -109,15 +108,14 @@
   let modalIndex: number = $state(0);
   let mediaList: string[] = $state.raw([]);
 
-  viewMediaModal.subscribe((e) => {
+  const unsubscribeViewMediaModal = viewMediaModal.subscribe((e) => {
     if (e && e.mediaList.length > 0) {
       modalIndex = e.index;
       mediaList = e.mediaList;
-      setTimeout(() => {
-        showModal = true;
-      }, 0);
+      showModal = true;
     }
   });
+  onDestroy(unsubscribeViewMediaModal);
 
   // データリレー算出（dataに含まれるリレーとデフォルトリレーをマージ）
   let dataRelays = $derived(
@@ -345,8 +343,6 @@
 </svelte:head>
 
 <!-- アプリケーション本体 -->
-<Popstate />
-
 <QueryClientProvider client={queryClient}>
   <Toast />
   <NostrMain>

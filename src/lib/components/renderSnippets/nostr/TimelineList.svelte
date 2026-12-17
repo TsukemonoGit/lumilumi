@@ -24,6 +24,10 @@
   import { scanArray } from "#lib/stores/operators.ts";
   import { sortEventPackets } from "#lib/func/util.ts";
   import { SvelteMap } from "svelte/reactivity";
+  import {
+    getTimelineViewIndex,
+    saveTimelineViewIndex,
+  } from "#lib/func/timelineViewState.ts";
 
   interface Props {
     queryKey: QueryKey;
@@ -58,7 +62,7 @@
     filters,
     olderFilters,
     req,
-    viewIndex = 0,
+    viewIndex: initialViewIndex = 0,
     amount,
     relays = undefined,
 
@@ -69,6 +73,18 @@
     content,
     resetUniq = $bindable(),
   }: Props = $props();
+
+  const viewStateKey = $derived(JSON.stringify(queryKey));
+  let viewIndex = $state(
+    untrack(
+      () =>
+        getTimelineViewIndex(JSON.stringify(queryKey)) ?? initialViewIndex,
+    ),
+  );
+
+  function persistViewIndex() {
+    saveTimelineViewIndex(viewStateKey, viewIndex);
+  }
 
   // Map による状態管理
   const allUniqueEventsMap: SvelteMap<string, Nostr.Event> = new SvelteMap();
@@ -246,11 +262,14 @@
       queryClient.getQueryData(olderQueryKey);
 
     if (!existingEvents || existingEvents.length <= 0) {
+      // 戻る/進むやリロード後も Load more 位置を復元できるよう、
+      // 現在の表示位置に必要な件数まで初回取得する。
+      const initialLoadLimit = Math.max(CONFIG.LOAD_LIMIT, viewIndex + amount);
       const newFilters: Nostr.Filter[] = olderFilters.map((filter) => ({
         ...filter,
         since: undefined,
         until: filters[0].until === undefined ? filter.since ?? now() : filter.until,
-        limit: CONFIG.LOAD_LIMIT
+        limit: initialLoadLimit
       }));
       isLoadingOlderEvents = true;
       await waitForRelayReady({ maxWaitTime: 5000 }); // 最大5秒待つ
@@ -258,7 +277,7 @@
       const handleIncrementalData = createIncrementalHandler();
 
       const olderEvents = await firstLoadOlderEvents(
-        CONFIG.LOAD_LIMIT,
+        initialLoadLimit,
         newFilters,
         configureOperators,
         relays,
@@ -305,6 +324,7 @@
 
       if (hasEnoughStock) {
         viewIndex += CONFIG.SLIDE_AMOUNT;
+        persistViewIndex();
         updateViewEvent();
 
         return;
@@ -349,6 +369,7 @@
 
         if (!viewMoved && !stillNotEnough) {
           viewIndex += CONFIG.SLIDE_AMOUNT;
+          persistViewIndex();
           viewMoved = true;
           $nowProgress = false;
         }
@@ -373,6 +394,7 @@
 
       if (!viewMoved && currentEventCount > viewIndex + amount) {
         viewIndex += CONFIG.SLIDE_AMOUNT;
+        persistViewIndex();
       }
     } catch (error) {
       console.error("loadOlderAndMoveDown error:", error);
@@ -417,6 +439,7 @@
     }
 
     viewIndex = Math.max(viewIndex - CONFIG.SLIDE_AMOUNT, 0);
+    persistViewIndex();
     loadMoreDisabled = false;
 
     setTimeout(() => {
@@ -427,6 +450,7 @@
 
   const handleClickTop = () => {
     viewIndex = 0;
+    persistViewIndex();
     updateViewEvent?.($globalData);
   };
 

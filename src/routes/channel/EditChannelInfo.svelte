@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { createDialog, melt } from "@melt-ui/svelte";
   import { Plus, Minus } from "@lucide/svelte";
   import { fade } from "svelte/transition";
   import { t as _ } from "@konemono/svelte5-i18n";
@@ -7,7 +6,6 @@
   import {
     defaultRelays,
     nowProgress,
-    popStack,
     queryClient,
   } from "#lib/stores/stores.ts";
   import { clientTag } from "#lib/func/constants.ts";
@@ -17,10 +15,11 @@
   import { formatToEventPacket, generateResultMessage } from "#lib/func/util.ts";
 
   import type { Writable } from "svelte/store";
-  import type { ChannelData } from "#lib/types.ts";
-  import { goto } from "$app/navigation";
-  import { page } from "$app/state";
   import { untrack } from "svelte";
+  import type { ChannelData } from "#lib/types.ts";
+  import { createHistoryDialog } from "#lib/func/historyDialog.ts";
+  import { portal } from "#lib/func/portal.ts";
+  import { focusTrap } from "#lib/func/focusTrap.ts";
   import { safePublishEvent } from "#lib/func/publishError.ts";
   import CloseButton from "#lib/components/Elements/CloseButton.svelte";
   import { addToast } from "#lib/components/Elements/Toast.svelte";
@@ -53,35 +52,33 @@
   );
   let addToList = $state(true);
   let error = $state("");
-  const id = "editChannelInformation";
-  editChannelDataOpen.subscribe((value) => {
-    if (value) {
-      $dialogOpen = true;
-      goto("", { shallow: true, state: { dialogOpen: { id } } });
-    }
+  // 同じチャンネル編集ダイアログが複数マウントされるため、チャンネルごとに ID を分ける
+  const dialogId = $derived(`editChannelInformation:${heyaId}`);
+  const dialog = createHistoryDialog(() => dialogId);
+  const isOpen = $derived(dialog.isOpen());
+
+  // 外部（メニュー等）からのオープン要求
+  $effect(() => {
+    return editChannelDataOpen.subscribe((value) => {
+      if (!value) return;
+      untrack(() => {
+        addToList = true;
+        error = "";
+        dialog.open();
+      });
+    });
   });
 
-  // ブラウザバックなどでpopStackからナビゲーション変更があった場合
+  // 履歴から閉じられたら外部 store も閉じる
+  let wasOpen = false;
   $effect(() => {
-    const logEntry = $popStack?.[0]?.id === id;
-
-    if (logEntry) {
-      untrack(() => {
-        $dialogOpen = false;
-
-        popStack.update((stack) => stack.filter((entry) => entry.id !== id));
-      });
+    if (isOpen) {
+      wasOpen = true;
+      return;
     }
-  });
-
-  // 外部からのページ状態変更を監視
-  $effect(() => {
-    const currentDialogState = page.state?.dialogOpen?.id === id;
-    if ($dialogOpen && !currentDialogState) {
-      untrack(() => {
-        $dialogOpen = false;
-      });
-    }
+    if (!wasOpen) return;
+    wasOpen = false;
+    if ($editChannelDataOpen) $editChannelDataOpen = false;
   });
   // カテゴリー追加
   const addCategory = () => {
@@ -176,8 +173,8 @@
       // 完了メッセージと画面遷移
       //alert($_("channel.create.success"));
 
-      // ダイアログを閉じる
-      closeDialog();
+      // ダイアログを閉じる（履歴も消費する）
+      requestClose();
 
       // 作成したチャンネルページに遷移する場合（オプション）
       // window.location.href = `/channel/${nip19.noteEncode(mockEventId)}`;
@@ -189,58 +186,36 @@
     }
   };
 
-  const {
-    elements: {
-      trigger,
-      overlay,
-      content,
-      title,
-      description,
-      close,
-      portalled,
-    },
-    states: { open: dialogOpen },
-  } = createDialog({
-    forceVisible: true,
-    closeOnOutsideClick: false,
-  });
-
-  const closeDialog = () => {
-    // フォームをリセット
-    channelName = "";
-    channelAbout = "";
-    channelPicture = "";
-    categories = [{ value: "" }];
-    addToList = true;
-    error = "";
-
-    // ダイアログを閉じる
-    $dialogOpen = false;
+  // UI（キャンセル・×・Esc）からの閉じる要求
+  const requestClose = () => {
+    dialog.requestClose();
   };
 
-  dialogOpen.subscribe((value) => {
-    if (!value) {
-      $editChannelDataOpen = false;
-    }
-  });
+  function onKeydown(event: KeyboardEvent) {
+    if (event.key !== "Escape" || !isOpen) return;
+    event.preventDefault();
+    requestClose();
+  }
 </script>
 
-{#if $dialogOpen}
-  <div class="" use:melt={$portalled}>
+<svelte:window onkeydown={onKeydown} />
+
+{#if isOpen}
+  <div use:portal use:focusTrap>
     <div
-      use:melt={$overlay}
       class={`fixed inset-0 bg-black/50`}
       style={`z-index:10`}
       transition:fade={{ duration: 150 }}
     ></div>
     <div
+      role="dialog"
+      aria-modal="true"
       class={`fixed left-1/2 top-1/2 max-h-[90vh] w-[calc(min(96vw,720px))]
                  -translate-x-1/2 -translate-y-1/2 rounded-xl bg-neutral-900
                  p-2 sm:p-6 shadow-lg overflow-hidden grid grid-rows-[auto_1fr_auto]`}
       style={`z-index:10`}
-      use:melt={$content}
     >
-      <h2 use:melt={$title} class="m-0 text-lg font-medium mb-4">
+      <h2 class="m-0 text-lg font-medium mb-4">
         {$_("channel.edit.title")}
       </h2>
 
@@ -340,7 +315,7 @@
       <div class="mt-6 flex justify-end gap-4">
         <!-- キャンセル -->
         <button
-          onclick={closeDialog}
+          onclick={requestClose}
           class="inline-flex h-10 items-center justify-center rounded-md
                     bg-neutral-800 border border-neutral-700 px-4 font-medium leading-none text-white"
         >
@@ -358,7 +333,7 @@
           {$_("channel.edit.submit")}
         </button>
       </div>
-      <CloseButton useMelt={$close} ariaLabel="close" onclick={closeDialog} />
+      <CloseButton ariaLabel="close" onclick={requestClose} />
     </div>
   </div>
 {/if}

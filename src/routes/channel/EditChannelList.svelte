@@ -1,20 +1,20 @@
 <script lang="ts">
   import { t as _ } from "@konemono/svelte5-i18n";
-  import { createDialog, melt } from "@melt-ui/svelte";
+  import { untrack } from "svelte";
   import type { Writable } from "svelte/store";
   import { fade } from "svelte/transition";
   import * as Nostr from "nostr-typedef";
   import { latest, type EventPacket } from "rx-nostr";
   import { usePromiseReq } from "#lib/func/nostr.ts";
-  import { nowProgress, popStack, queryClient } from "#lib/stores/stores.ts";
+  import { nowProgress, queryClient } from "#lib/stores/stores.ts";
   import { pipe } from "rxjs";
   import ChannelMetadata from "#lib/components/NostrElements/kindEvents/ChannelMetadata.svelte";
   import * as nip19 from "nostr-tools/nip19";
   import type { QueryKey } from "@tanstack/svelte-query";
   import { formatToEventPacket, generateResultMessage } from "#lib/func/util.ts";
-  import { goto } from "$app/navigation";
-  import { page } from "$app/state";
-  import { tick, untrack } from "svelte";
+  import { createHistoryDialog } from "#lib/func/historyDialog.ts";
+  import { portal } from "#lib/func/portal.ts";
+  import { focusTrap } from "#lib/func/focusTrap.ts";
   import { lumiSetting } from "#lib/stores/globalRunes.svelte.ts";
   import { safePublishEvent } from "#lib/func/publishError.ts";
   import CloseButton from "#lib/components/Elements/CloseButton.svelte";
@@ -32,71 +32,63 @@
   let querykey: QueryKey = $derived(["kind10005", lumiSetting.value.pubkey]);
   let kind10005: Nostr.Event | undefined = $state();
 
-  const {
-    elements: {
-      trigger,
-      overlay,
-      content,
-      title,
-      description,
-      close,
-      portalled,
-    },
-    states: { open: dialogOpen },
-  } = createDialog({
-    forceVisible: true,
-    closeOnOutsideClick: false,
-  });
+  // 同じチャンネル編集ダイアログが複数マウントされるため、チャンネルごとに ID を分ける
+  const dialogId = $derived(`editChannelList:${heyaId}`);
+  const dialog = createHistoryDialog(() => dialogId);
+  const isOpen = $derived(dialog.isOpen());
   let includeHeyaId = $state(false);
-  const id = "editChannelList";
 
-  // ブラウザバックなどでpopStackからナビゲーション変更があった場合
+  // UI（×・Esc）からの閉じる要求
+  const requestClose = () => {
+    dialog.requestClose();
+  };
+
+  function onKeydown(event: KeyboardEvent) {
+    if (event.key !== "Escape" || !isOpen) return;
+    event.preventDefault();
+    requestClose();
+  }
+
+  // 外部（メニュー等）からのオープン要求。
+  // false で閉じることはしない。開閉の正は履歴側で、store は
+  // 履歴から閉じられたときに下の effect で false に戻される。
+  // （同じチャンネルのインスタンスがダイアログ内にマウントされたときに
+  // false の初期値で開いているダイアログを閉じてしまうのを防ぐ）
   $effect(() => {
-    const logEntry = $popStack?.[0]?.id === id;
-
-    if (logEntry) {
+    return editChannelListOpen.subscribe((value) => {
+      if (!value) return;
       untrack(() => {
-        $dialogOpen = false;
-
-        popStack.update((stack) => stack.filter((entry) => entry.id !== id));
+        dialog.open();
       });
-    }
+    });
   });
 
-  // 外部からのページ状態変更を監視
+  // 履歴から閉じられたら外部 store も閉じる
+  let wasOpen = false;
   $effect(() => {
-    const currentDialogState = page.state?.dialogOpen?.id === id;
-    if ($dialogOpen && !currentDialogState) {
-      untrack(() => {
-        $dialogOpen = false;
-      });
+    if (isOpen) {
+      wasOpen = true;
+      return;
     }
+    if (!wasOpen) return;
+    wasOpen = false;
+    if ($editChannelListOpen) $editChannelListOpen = false;
   });
 
-  editChannelListOpen.subscribe(async (value) => {
-    if (value) {
-      $dialogOpen = true;
-      console.log("open", value);
-      goto("", { shallow: true, state: { dialogOpen: { id } } });
-
-      // 最新の10005を取得する
+  // 開いたら最新の10005を取得する
+  $effect(() => {
+    if (!isOpen) return;
+    untrack(async () => {
       $nowProgress = true;
-      console.log(heyaId);
-      kind10005 = await getNewestData();
-
-      $nowProgress = false;
-      // heyaIDが入ってるか確認
-      if (
-        kind10005 &&
-        kind10005.tags.find((tag) => tag[0] === "e" && tag[1] === heyaId)
-      ) {
-        console.log("含まれているので削除する？");
-        includeHeyaId = true;
-      } else {
-        console.log("含まれていないので追加する？");
-        includeHeyaId = false;
+      try {
+        kind10005 = await getNewestData();
+        includeHeyaId = !!kind10005?.tags.find(
+          (tag) => tag[0] === "e" && tag[1] === heyaId,
+        );
+      } finally {
+        $nowProgress = false;
       }
-    }
+    });
   });
 
   async function getNewestData(): Promise<Nostr.Event | undefined> {
@@ -188,8 +180,8 @@
         includeHeyaId = !includeHeyaId;
         queryClient.setQueryData(querykey, formatToEventPacket(kind10005));
 
-        // ダイアログを閉じる
-        $dialogOpen = false;
+        // ダイアログを閉じる（履歴も消費する）
+        requestClose();
       }
     } catch (error) {
       console.error("イベント送信エラー:", error);
@@ -198,29 +190,26 @@
       $nowProgress = false;
     }
   }
-  dialogOpen.subscribe((value) => {
-    if (!value) {
-      $editChannelListOpen = false;
-    }
-  });
 </script>
 
-{#if $dialogOpen}
-  <div class="" use:melt={$portalled}>
+<svelte:window onkeydown={onKeydown} />
+
+{#if isOpen}
+  <div use:portal use:focusTrap>
     <div
-      use:melt={$overlay}
       class={`fixed inset-0 bg-black/50`}
       style={`z-index:10`}
       transition:fade={{ duration: 150 }}
     ></div>
     <div
+      role="dialog"
+      aria-modal="true"
       class={`fixed left-1/2 top-1/2 max-h-[90vh] w-[calc(min(96vw,720px))] 
               -translate-x-1/2 -translate-y-1/2 rounded-xl bg-neutral-900
               p-2 sm:p-6 shadow-lg overflow-hidden grid grid-rows-[auto_1fr_auto]`}
       style={`z-index:10`}
-      use:melt={$content}
     >
-      <h2 use:melt={$title} class="m-0 text-lg font-medium">
+      <h2 class="m-0 text-lg font-medium">
         {$_("channel.menu.edit")}
       </h2>
 
@@ -250,7 +239,7 @@
                     >
                       {encodetoNote(heyaId)}
                       {#snippet menu()}
-                        <ChannelEllipsisMenu heyaId={id} />
+                        <ChannelEllipsisMenu heyaId={heyaId} />
                       {/snippet}
                     </EmptyListCard>
                   {/if}
@@ -287,7 +276,7 @@
                     >
                       {encodetoNote(heyaId)}
                       {#snippet menu()}
-                        <ChannelEllipsisMenu heyaId={id} />
+                        <ChannelEllipsisMenu heyaId={heyaId} />
                       {/snippet}
                     </EmptyListCard>
                   {/if}
@@ -348,7 +337,7 @@
 
       <div class="mt-4 flex justify-end gap-4">
         <button
-          use:melt={$close}
+          onclick={requestClose}
           class="inline-flex h-8 items-center justify-center rounded-sm
                       bg-zinc-100 px-4 font-medium leading-none text-zinc-600 hover:bg-zinc-200"
         >
@@ -356,7 +345,7 @@
         </button>
       </div>
 
-      <CloseButton useMelt={$close} ariaLabel="close" />
+      <CloseButton onclick={requestClose} ariaLabel="close" />
     </div>
   </div>
 {/if}
