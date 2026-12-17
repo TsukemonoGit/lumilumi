@@ -323,7 +323,7 @@
                       >
                         {encodetoNote(id)}
                         {#snippet menu()}
-                          <ChannelEllipsisMenu heyaId={heyaId} />
+                          <ChannelEllipsisMenu heyaId={id} />
                         {/snippet}
                       </EmptyListCard>
                     {/if}
