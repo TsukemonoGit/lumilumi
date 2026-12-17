@@ -20,6 +20,8 @@ declare global {
         };
       };
       viewIndex?: number;
+      /** タイムラインごとの表示位置（クエリキー単位） */
+      timelineView?: Record<string, number>;
     }
   }
   /// <reference types="svelte" />

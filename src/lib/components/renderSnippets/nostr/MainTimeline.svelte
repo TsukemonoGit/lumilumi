@@ -78,7 +78,24 @@
     content,
   }: Props = $props();
 
-  let viewIndex = $state(0);
+  function getSavedViewIndex(): number | undefined {
+    const stateViewIndex = page.state?.viewIndex;
+    if (
+      typeof stateViewIndex === "number" &&
+      Number.isFinite(stateViewIndex)
+    ) {
+      return Math.max(0, stateViewIndex);
+    }
+    if (typeof window === "undefined") return undefined;
+    // 古い共有リンク等のために ?idx もフォールバックとして読む。
+    const raw = new URLSearchParams(window.location.search).get("idx");
+    if (!raw) return undefined;
+    const parsed = Number.parseInt(raw, 10);
+    return Number.isFinite(parsed) ? Math.max(0, parsed) : undefined;
+  }
+
+  // 戻る/進むで再マウントされたときは、初期表示から保存位置を使う。
+  let viewIndex = $state(getSavedViewIndex() ?? 0);
   const amount = 50;
   let pubkey: string = $derived(lumiSetting.value.pubkey);
 
@@ -291,49 +308,47 @@
 
   async function initializeTimeline() {
     if (timelineManager.isOnMount) return;
+
+    const existingEvents: EventPacket[] | undefined =
+      queryClient?.getQueryData([...queryKey, "olderData"]);
+
+    if (existingEvents && existingEvents.length > 0) {
+      addDebugLog(`既存データ${existingEvents.length}件を使用`);
+
+      const cachedMainEvents =
+        queryClient?.getQueryData(queryKey) as EventPacket[] | undefined;
+      const allLen =
+        (cachedMainEvents?.length ?? $data?.length ?? 0) +
+        existingEvents.length;
+
+      // 戻る/進む直後はキャッシュから即座に復元する。
+      // 保存位置が現在のデータ範囲外のときだけ先頭に戻す。
+      if (viewIndex > 0 && viewIndex >= allLen) {
+        viewIndex = 0;
+      }
+      if (
+        typeof page.state?.viewIndex !== "number" ||
+        page.state.viewIndex !== viewIndex
+      ) {
+        updateHistoryState();
+      }
+
+      updateViewEvent();
+
+      return;
+    }
+
     await delay(CONFIG.INIT_DELAY);
     if (timelineManager.destroyed) {
       addDebugLog("待機中にコンポーネントが破棄されたため初期化を中断");
       return;
     }
-    const urlParams =
-      typeof window !== "undefined"
-        ? new URLSearchParams(window.location.search)
-        : null;
-    // 表示位置は page.state に保存している（リロード時も persistState で復元）。
-    // 古い共有リンク等のために ?idx もフォールバックとして読む。
-    const urlViewIndex = urlParams?.get("idx");
-    const savedViewIndex =
-      typeof page.state?.viewIndex === "number"
-        ? page.state.viewIndex
-        : urlViewIndex
-          ? parseInt(urlViewIndex, 10)
-          : undefined;
+
     try {
-      const existingEvents: EventPacket[] | undefined =
-        queryClient?.getQueryData([...queryKey, "olderData"]);
-
-      if (existingEvents && existingEvents.length > 0) {
-        addDebugLog(`既存データ${existingEvents.length}件を使用`);
-
-        const allLen = [...$data || [], ...existingEvents].length;
-
-        if (
-          savedViewIndex !== undefined &&
-          allLen > savedViewIndex + amount
-        ) {
-          viewIndex = savedViewIndex;
-          console.log(viewIndex);
-        } else {
-          updateHistoryState();
-        }
-
-        updateViewEvent();
-
-        return;
-      }
-
       updateHistoryState();
+
+      // リロードしつつ Load more 位置を復元する場合は、その分も取得する。
+      const initialLoadLimit = Math.max(CONFIG.LOAD_LIMIT, viewIndex + amount);
 
       if (readUrls && readUrls.length > 0 && !isRelayReady) {
         addDebugLog("リレー接続を確立中...");
@@ -347,13 +362,13 @@
       $nowProgress = true;
 
       timelineManager.isLoadingOlderEvents = true;
-      const initialFilters = createInitialFilters();
+      const initialFilters = createInitialFilters(initialLoadLimit);
       const handleIncrementalData = createIncrementalHandler();
 
       addDebugLog("初期データを取得中...");
       eventIds.clear();
       const olderEvents = await firstLoadOlderEvents(
-        CONFIG.LOAD_LIMIT,
+        initialLoadLimit,
         initialFilters,
         pipe(tie, uniq, scanArray()),
         relays,
@@ -361,7 +376,7 @@
       );
 
       if (olderEvents.length > 0) {
-        updateQueryData(olderEvents);
+        updateQueryData(olderEvents, initialLoadLimit);
       }
 
       addDebugLog(`初期化完了: ${olderEvents.length}件のイベントを取得`);
@@ -376,12 +391,12 @@
     }
   }
 
-  function createInitialFilters(): Nostr.Filter[] {
+  function createInitialFilters(limit = CONFIG.LOAD_LIMIT): Nostr.Filter[] {
     return olderFilters.map((filter) => ({
       ...filter,
       since: undefined,
       until: filters[0]?.until ?? filter.since ?? now(),
-      limit: CONFIG.LOAD_LIMIT,
+      limit,
     }));
   }
 
@@ -392,7 +407,7 @@
     };
   }
 
-  function updateQueryData(events: EventPacket[]) {
+  function updateQueryData(events: EventPacket[], limit = CONFIG.LOAD_LIMIT) {
     queryClient.setQueryData(
       [...queryKey, "olderData"],
       (oldData: EventPacket[] | undefined) => {
@@ -413,8 +428,8 @@
           tempMap,
         );
 
-      return CONFIG.LOAD_LIMIT > 0
-        ? deduplicatedData.slice(0, CONFIG.LOAD_LIMIT)
+      return limit > 0
+        ? deduplicatedData.slice(0, limit)
         : deduplicatedData;
       },
     );

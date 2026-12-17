@@ -12,7 +12,7 @@
   import type Nostr from "nostr-typedef";
   import { now, type EventPacket } from "rx-nostr";
   import { createUniq } from "rx-nostr";
-  import { onDestroy, onMount } from "svelte";
+  import { onDestroy, onMount, untrack } from "svelte";
   import { writable, type Writable } from "svelte/store";
   import { pipe } from "rxjs";
 
@@ -25,6 +25,10 @@
   import Metadata from "#lib/components/renderSnippets/nostr/Metadata.svelte";
   import { usePromiseReq } from "#lib/func/nostr.ts";
   import { displayEvents, lumiSetting } from "#lib/stores/globalRunes.svelte.ts";
+  import {
+    getTimelineViewIndex,
+    saveTimelineViewIndex,
+  } from "#lib/func/timelineViewState.ts";
 
   // Constants
   const SLIDE_AMOUNT = 40; // Amount to slide when navigating
@@ -54,6 +58,18 @@
     updateViewNotifi = $bindable<() => void>(),
     children,
   }: Props = $props();
+
+  const viewStateKey = $derived(JSON.stringify(queryKey));
+  const restoredViewIndex = untrack(() =>
+    getTimelineViewIndex(JSON.stringify(queryKey)),
+  );
+  if (restoredViewIndex !== undefined) {
+    viewIndex = restoredViewIndex;
+  }
+
+  function persistViewIndex() {
+    saveTimelineViewIndex(viewStateKey, viewIndex);
+  }
 
   // State
   let untilTime: number;
@@ -233,6 +249,7 @@
     // Only advance if we have enough events to display
     if (allUniqueNotifi?.length >= viewIndex + amount - 10) {
       viewIndex += SLIDE_AMOUNT;
+      persistViewIndex();
       updateViewNotifi();
     }
   }
@@ -244,6 +261,7 @@
 
       // Update view index
       viewIndex = Math.max(viewIndex - SLIDE_AMOUNT, 0);
+      persistViewIndex();
 
       // Update view after a slight delay to allow for smooth scrolling
       setTimeout(() => {
@@ -254,6 +272,7 @@
 
   function handleScrollToTop() {
     viewIndex = 0;
+    persistViewIndex();
     updateViewNotifi();
   }
 </script>
