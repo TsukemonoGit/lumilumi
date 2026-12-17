@@ -13,6 +13,8 @@ declare global {
       dialogOpen?: {
         /** 開いているダイアログの ID スタック（末尾が最前面） */
         stack?: string[];
+        /** 共通モーダルの表示内容をキャッシュから引くためのキー */
+        modalKey?: string;
         mediaView?: {
           imageUrls: string[];
           originalIndices: number[];

@@ -15,6 +15,7 @@
   import type { EventPacket } from "rx-nostr";
   import { createHistoryDialog } from "#lib/func/historyDialog.ts";
   import { portal } from "#lib/func/portal.ts";
+  import { focusTrap } from "#lib/func/focusTrap.ts";
   import { safePublishEvent } from "#lib/func/publishError.ts";
   import CloseButton from "#lib/components/Elements/CloseButton.svelte";
   import { addToast } from "#lib/components/Elements/Toast.svelte";
@@ -129,7 +130,7 @@
 </button>
 
 {#if isOpen}
-  <div use:portal>
+  <div use:portal use:focusTrap>
     <div
       class={`fixed inset-0 bg-black/50`}
       style={`z-index:10`}

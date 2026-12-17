@@ -14,6 +14,7 @@
   import { formatToEventPacket, generateResultMessage } from "#lib/func/util.ts";
   import { createHistoryDialog } from "#lib/func/historyDialog.ts";
   import { portal } from "#lib/func/portal.ts";
+  import { focusTrap } from "#lib/func/focusTrap.ts";
   import { lumiSetting } from "#lib/stores/globalRunes.svelte.ts";
   import { safePublishEvent } from "#lib/func/publishError.ts";
   import CloseButton from "#lib/components/Elements/CloseButton.svelte";
@@ -31,8 +32,9 @@
   let querykey: QueryKey = $derived(["kind10005", lumiSetting.value.pubkey]);
   let kind10005: Nostr.Event | undefined = $state();
 
-  const id = "editChannelList";
-  const dialog = createHistoryDialog(id);
+  // 同じチャンネル編集ダイアログが複数マウントされるため、チャンネルごとに ID を分ける
+  const dialogId = $derived(`editChannelList:${heyaId}`);
+  const dialog = createHistoryDialog(() => dialogId);
   const isOpen = $derived(dialog.isOpen());
   let includeHeyaId = $state(false);
 
@@ -192,7 +194,7 @@
 <svelte:window onkeydown={onKeydown} />
 
 {#if isOpen}
-  <div use:portal>
+  <div use:portal use:focusTrap>
     <div
       class={`fixed inset-0 bg-black/50`}
       style={`z-index:10`}
@@ -236,7 +238,7 @@
                     >
                       {encodetoNote(heyaId)}
                       {#snippet menu()}
-                        <ChannelEllipsisMenu heyaId={id} />
+                        <ChannelEllipsisMenu heyaId={heyaId} />
                       {/snippet}
                     </EmptyListCard>
                   {/if}
@@ -273,7 +275,7 @@
                     >
                       {encodetoNote(heyaId)}
                       {#snippet menu()}
-                        <ChannelEllipsisMenu heyaId={id} />
+                        <ChannelEllipsisMenu heyaId={heyaId} />
                       {/snippet}
                     </EmptyListCard>
                   {/if}
@@ -321,7 +323,7 @@
                       >
                         {encodetoNote(id)}
                         {#snippet menu()}
-                          <ChannelEllipsisMenu heyaId={id} />
+                          <ChannelEllipsisMenu heyaId={heyaId} />
                         {/snippet}
                       </EmptyListCard>
                     {/if}

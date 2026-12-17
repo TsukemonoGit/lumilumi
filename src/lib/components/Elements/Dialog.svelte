@@ -4,6 +4,7 @@
   import type { Writable } from "svelte/store";
   import { createHistoryDialog } from "#lib/func/historyDialog.ts";
   import { portal } from "#lib/func/portal.ts";
+  import { focusTrap } from "#lib/func/focusTrap.ts";
   import CloseButton from "./CloseButton.svelte";
 
   interface Props {
@@ -73,11 +74,12 @@
 <!--Dialog.svelte-->
 
 {#if isOpen}
-  <div use:portal class="fixed inset-0" style:z-index={zIndex}>
+  <div use:portal use:focusTrap class="fixed inset-0" style:z-index={zIndex}>
     <!-- オーバーレイ -->
     <button
       type="button"
       aria-label="close"
+      data-focus-trap-ignore
       class="fixed inset-0 bg-black/50"
       onclick={() => closeOnOutsideClick && requestClose()}
       transition:fade={{ duration: 150 }}

@@ -19,6 +19,7 @@
   import type { ChannelData } from "#lib/types.ts";
   import { createHistoryDialog } from "#lib/func/historyDialog.ts";
   import { portal } from "#lib/func/portal.ts";
+  import { focusTrap } from "#lib/func/focusTrap.ts";
   import { safePublishEvent } from "#lib/func/publishError.ts";
   import CloseButton from "#lib/components/Elements/CloseButton.svelte";
   import { addToast } from "#lib/components/Elements/Toast.svelte";
@@ -51,8 +52,9 @@
   );
   let addToList = $state(true);
   let error = $state("");
-  const id = "editChannelInformation";
-  const dialog = createHistoryDialog(id);
+  // 同じチャンネル編集ダイアログが複数マウントされるため、チャンネルごとに ID を分ける
+  const dialogId = $derived(`editChannelInformation:${heyaId}`);
+  const dialog = createHistoryDialog(() => dialogId);
   const isOpen = $derived(dialog.isOpen());
 
   // 外部（メニュー等）からのオープン要求
@@ -199,7 +201,7 @@
 <svelte:window onkeydown={onKeydown} />
 
 {#if isOpen}
-  <div use:portal>
+  <div use:portal use:focusTrap>
     <div
       class={`fixed inset-0 bg-black/50`}
       style={`z-index:10`}

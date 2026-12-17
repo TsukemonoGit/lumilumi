@@ -12,6 +12,7 @@
   import { untrack } from "svelte";
   import { createHistoryDialog } from "#lib/func/historyDialog.ts";
   import { portal } from "#lib/func/portal.ts";
+  import { focusTrap } from "#lib/func/focusTrap.ts";
   import CloseButton from "./CloseButton.svelte";
 
   interface Props { modalOpen: boolean; images?: string[]; currentIndex?: number }
@@ -645,7 +646,7 @@
 </script>
 
 {#if isDialogOpen && displayImages.length > 0}
-  <div use:portal class="fixed inset-0 z-[999]">
+  <div use:portal use:focusTrap class="fixed inset-0 z-[999]">
     <!-- オーバーレイ -->
     <div
       class="fixed inset-0 bg-black/50"

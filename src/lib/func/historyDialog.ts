@@ -67,9 +67,20 @@ export function createHistoryDialog(id: string | (() => string)) {
     if (closing || !isTop()) return false;
 
     closing = true;
-    history.back();
-    // 何らかの理由で履歴が戻らなかった場合に備えてロックを解除する
-    setTimeout(() => (closing = false), 1000);
+    const unlock = () => {
+      closing = false;
+    };
+    // 履歴移動が完了した時点でロックを解除する。
+    // 固定時間で解除すると、戻った直後に「進む」で開き直した際に
+    // すぐ閉じられなくなるため。
+    window.addEventListener("popstate", unlock, { once: true });
+    try {
+      history.back();
+    } catch (error) {
+      window.removeEventListener("popstate", unlock);
+      closing = false;
+      throw error;
+    }
     return true;
   }
 
