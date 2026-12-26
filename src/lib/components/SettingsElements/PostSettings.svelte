@@ -9,6 +9,7 @@
   import type { LumiSetting } from "#lib/types.ts";
   import Popover from "../Elements/Popover.svelte";
   import Link from "../Elements/Link.svelte";
+  import Protected from "../Elements/Protected.svelte";
 
   interface Props {
     settings: LumiSetting;
@@ -74,12 +75,17 @@
           bind:checked={settings.protectedEvents}
         />
         <span class="">
-          {$_("settings.post.protectedEvents.title")}
+          {$_("settings.post.protectedEvents.title")}<Protected
+            zIndex={1}
+            class="inline"
+            size={18}
+          />
           <Link
             className=" underline text-magnum-300"
             href="https://github.com/nostr-protocol/nips/blob/master/70.md"
-            >(NIP-70)</Link
           >
+            (NIP-70)
+          </Link>
         </span>
       </label>
       <Popover ariaLabel="protected events">
