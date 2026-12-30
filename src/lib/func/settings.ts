@@ -184,7 +184,7 @@ export async function getNaddrEmojiList(
   _rxNostr: RxNostr | undefined,
   filters: Filter[],
   relays: DefaultRelayConfig[] | undefined,
-): Promise<EventPacket[]> {
+): Promise<EventPacket[] | undefined> {
   // const rxNostr = createRxNostr({ verifier: get(verifier) ?? cryptoVerifier });
   const rxReq = createRxBackwardReq();
   let rxNostr = get(app).rxNostr;
@@ -194,7 +194,7 @@ export async function getNaddrEmojiList(
   if (relays) {
     rxNostr.setDefaultRelays(relays);
   }
-  const event = await new Promise<EventPacket[]>((resolve) => {
+  const event = await new Promise<EventPacket[] | undefined>((resolve) => {
     let res: EventPacket[];
 
     const subscription = rxNostr
@@ -375,6 +375,7 @@ export interface ProgressDetails {
   currentChunk?: number;
   chunkResultCount?: number;
   totalEmojis?: number;
+  failedNaddrs?: string[];
 }
 
 export type ProgressCallback = (
@@ -434,7 +435,7 @@ async function processChunksInParallel(
   rxNostr: RxNostr | undefined,
   relays: DefaultRelayConfig[] | undefined,
   onProgress?: ProgressCallback,
-): Promise<any[][]> {
+): Promise<EventPacket[][]> {
   let completedChunks = 0;
 
   return Promise.all(
@@ -447,10 +448,10 @@ async function processChunksInParallel(
           chunkCount: chunkedFilters.length,
           processedCount: completedChunks,
           currentChunk: completedChunks,
-          chunkResultCount: chunkResult.length,
+          chunkResultCount: chunkResult?.length ?? 0,
         });
 
-        return chunkResult;
+        return chunkResult ?? ([] as EventPacket[]);
       } catch (error) {
         console.error(`チャンク ${i + 1} の処理でエラー:`, error);
         completedChunks++;
@@ -462,7 +463,7 @@ async function processChunksInParallel(
           chunkResultCount: 0,
         });
 
-        return [];
+        return [] as EventPacket[];
       }
     }),
   );
@@ -594,6 +595,20 @@ export async function createEmojiListFrom10030(
   // ステップ4: 結果を統合
   onProgress?.(4, 4, { processedCount: pkListArray.flat().length });
 
+  // 取得できなかった30030を抽出
+  const fetchedNaddrs = new Set(
+    pkListArray.flat().map(({ event }) => {
+      const dTag = event.tags.find((tag) => tag[0] === "d")?.[1];
+      return `${event.kind}:${event.pubkey}:${dTag}`;
+    }),
+  );
+  const failedNaddrs = naddrFilters
+    .map((filter) => filter.id)
+    .filter((id) => id.startsWith("30030:") && !fetchedNaddrs.has(id));
+  if (failedNaddrs.length > 0) {
+    console.warn("30030の取得に失敗:", failedNaddrs);
+  }
+
   const mergedEmojis = mergeResults(pkListArray, naddrFilters);
   list = [...list, ...mergedEmojis];
 
@@ -604,6 +619,7 @@ export async function createEmojiListFrom10030(
     chunkCount: chunkedFilters.length,
     processedCount: pkListArray.flat().length,
     totalEmojis: list.length,
+    failedNaddrs,
   });
 
   return list;
