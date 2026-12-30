@@ -39,7 +39,7 @@
 
   // ユーティリティインポート
   import { onDestroy, onMount, type Snippet } from "svelte";
-  import { browser } from '$app/env';
+  import { browser } from "$app/env";
   import { afterNavigate } from "$app/navigation";
   import { page } from "$app/state";
   import { t as _, t } from "@konemono/svelte5-i18n";
@@ -77,9 +77,12 @@
   import { saveLocalStorage } from "#lib/func/storage.ts";
 
   // プロパティ定義
-  let { data, children }: { 
-    data?: { relays?: string[] }; 
-    children: Snippet 
+  let {
+    data,
+    children,
+  }: {
+    data?: { relays?: string[] };
+    children: Snippet;
   } = $props();
 
   // 開発環境用のReact Query Devtools
@@ -278,6 +281,7 @@
 
           try {
             await nostrLogin.init({
+              appName: "Lumilumi",
               description: `${$_("nostrlogin.description")}`,
             });
             nostrLoginInitialized = true;
@@ -311,20 +315,11 @@
 <svelte:head>
   <title>Lumilumi</title>
 
-  <meta
-    property="og:title"
-    content={$ogTitle || "Lumilumi"}
-  />
+  <meta property="og:title" content={$ogTitle || "Lumilumi"} />
 
-  <meta
-    property="og:image"
-    content={`${page.url.origin}/ogp.webp`}
-  />
+  <meta property="og:image" content={`${page.url.origin}/ogp.webp`} />
 
-  <meta
-    name="description"
-    content={$ogDescription || "The Nostr Client"}
-  />
+  <meta name="description" content={$ogDescription || "The Nostr Client"} />
 
   <meta
     property="og:description"
@@ -384,8 +379,8 @@
           <!-- メインコンテナ -->
           <div class="container">
             <main
-              class="md:ml-52 xs:ml-0 ml-0 mt-8 md:mb-2 xs:mb-20 mb-20 {podcastPlayer.queue
-                .length > 0
+              class="md:ml-52 xs:ml-0 ml-0 mt-8 md:mb-2 xs:mb-20 mb-20 {podcastPlayer
+                .queue.length > 0
                 ? 'pb-48 md:pb-32'
                 : ''}"
             >
