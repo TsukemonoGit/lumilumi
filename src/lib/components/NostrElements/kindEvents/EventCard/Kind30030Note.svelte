@@ -146,7 +146,22 @@
       }
 
       // 成功時の処理
-      const list = await createEmojiListFrom10030(ev);
+      const list = await createEmojiListFrom10030(
+        ev,
+        undefined,
+        undefined,
+        (_current, _total, details) => {
+          if (details?.failedNaddrs?.length) {
+            addToast({
+              data: {
+                title: "Warning",
+                description: `30030 fetch failed: ${details.failedNaddrs.map((naddr) => naddr.split(":").slice(2).join(":")).join(", ")}`,
+                color: "bg-red-500",
+              },
+            });
+          }
+        },
+      );
       $emojis = {
         list: list,
         updated: Math.floor(Date.now() / 1000),
@@ -350,7 +365,8 @@
         ? warning[1]
         : ""
       : undefined}
-    >{#snippet icon()}
+  >
+    {#snippet icon()}
       <UserPopupMenu
         pubkey={note?.pubkey || ""}
         {metadata}
@@ -383,8 +399,9 @@
     {#snippet content()}
       <div class="grid grid-cols-[1fr_auto] w-full gap-1">
         <div>
-          <span class="text-lg font-bold text-magnum-300">{title ?? dtag}</span
-          >{#if description}
+          <span class="text-lg font-bold text-magnum-300">
+            {title ?? dtag}
+          </span>{#if description}
             <div class="text-sm text-neutral-300/80">{description}</div>{/if}
         </div>
         {#if image}
@@ -420,15 +437,17 @@
             disabled={$nowProgress || disabled}
             onclick={handleClickRemove}
             class="rounded-3xl w-fit p-2 bg-magnum-900/50 border border-magnum-200 ml-auto text-magnum-200 hover:opacity-75 active:opacity-50 disabled:opacity-15 flex gap-1 items-center"
-            ><Trash2 />{$_("customEmoji.remove")}</button
           >
+            <Trash2 />{$_("customEmoji.remove")}
+          </button>
         {:else}
           <button
             onclick={handleClickAdd}
             disabled={$nowProgress || disabled}
             class="rounded-3xl w-fit p-2 bg-magnum-200 border border-magnum-900 ml-auto text-magnum-900 hover:opacity-75 active:opacity-50 disabled:opacity-15 flex gap-1 items-center"
-            ><SmilePlus />{$_("customEmoji.add")}</button
           >
+            <SmilePlus />{$_("customEmoji.add")}
+          </button>
         {/if}{/if}
     {/snippet}
     {#snippet actionButtons()}
@@ -442,10 +461,11 @@
   onClickOK={handleClickMakeKind10030}
   title={$_("create.10030.title")}
   okButtonName="OK"
-  >{#snippet main()}
-    <div>{$_("create.10030.text")}</div>
-  {/snippet}</AlertDialog
 >
+  {#snippet main()}
+    <div>{$_("create.10030.text")}</div>
+  {/snippet}
+</AlertDialog>
 
 {#snippet emojiList(note: Nostr.Event)}
   <div class="flex gap-1 flex-wrap break-all">

@@ -47,6 +47,16 @@
   });
 
   const progressCallback: ProgressCallback = (current, total, details) => {
+    if (details?.failedNaddrs?.length) {
+      addToast({
+        data: {
+          title: "Warning",
+          description: `30030 fetch failed: ${details.failedNaddrs.map((naddr) => naddr.split(":").slice(2).join(":")).join(", ")}`,
+          color: "bg-red-500",
+        },
+      });
+    }
+
     let percent = 0;
 
     // ステップ1: 直接絵文字抽出（0-5%）
@@ -222,7 +232,8 @@
   disabled={$nowProgress}
   onclick={handleClickEmoji}
   title="update emoji list"
-  >{@render children?.()}
+>
+  {@render children?.()}
 </button>
 
 {#if progress.value > 0}
