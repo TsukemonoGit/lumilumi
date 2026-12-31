@@ -283,6 +283,7 @@
             await nostrLogin.init({
               appName: "Lumilumi",
               description: `${$_("nostrlogin.description")}`,
+              locale: "auto",
             });
             nostrLoginInitialized = true;
           } catch (error) {
