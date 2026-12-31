@@ -673,7 +673,7 @@
           src={currentImageUrl}
           alt=""
           draggable="false"
-          class="pointer-events-none max-h-full max-w-full object-contain will-change-transform {imageSizeClass}"
+          class="max-h-full max-w-full object-contain will-change-transform {imageSizeClass}"
           style={`transform: translate3d(${translateX}px, ${translateY}px, 0) scale(${scale});`}
           onload={() => (loadingStatus = "loaded")}
           onerror={() => (loadingStatus = "error")}
