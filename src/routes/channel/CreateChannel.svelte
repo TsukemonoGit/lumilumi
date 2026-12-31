@@ -78,7 +78,9 @@
         name: channelName.trim(),
         about: channelAbout.trim(),
         picture: channelPicture.trim(),
-        relays: Object.keys($defaultRelays).slice(0, 6),
+        relays: Object.keys($defaultRelays)
+          .filter((relay) => !relay.startsWith("ws://"))
+          .slice(0, 6),
       };
 
       // tags の作成
